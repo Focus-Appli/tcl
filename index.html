@@ -4704,8 +4704,8 @@ function renderQuizList() {
         <div style="margin-top:6px"><span class="tag">${results.length} passages</span> ${results.length>0?`<span class="tag" style="margin-left:4px">${Math.round(passed/results.length*100)}% réussite</span>`:''}</div>
       </div>
       <div class="quiz-card-actions">
-        <button class="btn-icon" onclick="editQuiz('${q.id}')" title="Modifier">✏️</button>
-        <button class="btn-icon danger" onclick="deleteQuiz('${q.id}')" title="Supprimer">🗑️</button>
+        <button class="btn-icon" onclick="editQuiz(${jsq(q.id)})" title="Modifier">✏️</button>
+        <button class="btn-icon danger" onclick="deleteQuiz(${jsq(q.id)})" title="Supprimer">🗑️</button>
       </div>
     </div>`;
   }).join('');
@@ -4972,7 +4972,7 @@ function onCDSSectorChange() {
     return;
   }
   c.innerHTML = quizList.map(q => `
-    <div class="quiz-card fade-up" onclick="startQuiz('${q.id}')">
+    <div class="quiz-card fade-up" onclick="startQuiz(${jsq(q.id)})">
       <div class="quiz-card-icon">📝</div>
       <div class="quiz-card-body">
         <div class="quiz-card-title">${escHtml(q.name)}</div>
@@ -5325,7 +5325,7 @@ function nouvelleOffreITO() {
 var COMM_MAX = 15 * 1024 * 1024;
 var COMM_IMG = /^\s*\[image:([\w-]{10,})\]\s*$/;
 function commImageUrl(id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w1200'; }
-function commFichierUrl(id) { return 'https://drive.google.com/file/d/' + id + '/view'; }
+function commFichierUrl(id) { return 'https://drive.google.com/file/d/' + encodeURIComponent(String(id || '')) + '/view'; }
 function commTaille(o) { return o < 1024 * 1024 ? Math.max(1, Math.round(o / 1024)) + ' Ko' : (o / 1024 / 1024).toFixed(1).replace('.', ',') + ' Mo'; }
 function commIcone(mime, nom) {
   var n = String(nom || '').toLowerCase();
@@ -6477,7 +6477,8 @@ function saveFormation() {
 function sauverCommentairePDV(pdvId, text) {
   var pdv = (db.pdvList || []).find(function(p) { return p.id === pdvId; });
   if (!pdv) return;
-  pdv.commentaire = text.trim();
+  if ((pdv.commentaire || '') === String(text || '').trim()) return;   // v19.27 : inchangé
+  pdv.commentaire = String(text || '').trim();
   saveDB();
   showToast('💾 Commentaire sauvegardé');
   apiPost({ action:'updatePDVComment', name:pdv.name, enseigne:pdv.enseigne, secteur:pdv.secteur, commentaire:pdv.commentaire }, { queue:true });
@@ -7260,7 +7261,7 @@ function _isMobile() {
 // ══════════════════════════════════════════════════════════
 // Écrans où un rechargement ferait perdre une saisie en cours :
 // la mise à jour est alors différée jusqu'au retour à l'accueil.
-var SW_BUSY_SCREENS = ['screen-player', 'screen-cds', 'screen-create-quiz', 'screen-rapport-new', 'screen-template-edit', 'screen-formation-edit', 'screen-edit-offres'];
+var SW_BUSY_SCREENS = ['screen-player', 'screen-cds', 'screen-create-quiz', 'screen-rapport-new', 'screen-template-edit', 'screen-formation-edit', 'screen-edit-offres', 'screen-live', 'screen-jeu', 'screen-mes-magasins'];
 var _swReg = null;
 var _swReloading = false;
 var _swPendingReload = false;
@@ -7268,6 +7269,7 @@ var _swLastCheck = 0;
 
 function _swIsBusy() {
   var a = document.querySelector('.screen.active');
+  if (document.getElementById('param-modal')) return true;   // v19.27 : fenêtre de saisie ouverte
   return !!(a && SW_BUSY_SCREENS.indexOf(a.id) !== -1);
 }
 
@@ -12007,9 +12009,15 @@ function renderConfAlertes() {
   if (!_confAlertes.enCours && navigator.onLine && Date.now() - _confAlertes.t > 600000) {
     _confAlertes.enCours = true;
     var depuis = new Date(Date.now() - 15 * 86400000).toISOString().slice(0, 10);
+    var _confOk = false;
     apiJsonp({ action: 'conformite', depuis: depuis }, { timeout: 30000 }).then(function(res) {
-      if (res && res.status === 'ok') { _confAlertes.lignes = res.lignes || []; _confAlertes.t = Date.now(); }
-    }).catch(function() {}).then(function() { _confAlertes.enCours = false; renderConfAlertes(); });
+      if (res && res.status === 'ok') { _confAlertes.lignes = res.lignes || []; _confOk = true; }
+    }).catch(function() {}).then(function() {
+      // v19.27 : échec = nouvel essai dans 1 min (avant : rappel immédiat, en boucle)
+      _confAlertes.enCours = false;
+      _confAlertes.t = _confOk ? Date.now() : Date.now() - 540000;
+      if (_confOk) renderConfAlertes();
+    });
   }
   var l = confListeAlertes();
   if (!l.length) { wrap.innerHTML = ''; return; }
@@ -12500,7 +12508,7 @@ function renderRapportsList() {
     return;
   }
   c.innerHTML = rapports.map(function(r,i) {
-    var docLink = r.docUrl ? '<a href="' + safeUrl(r.docUrl) + '" target="_blank" class="rapport-open-btn">📄 Ouvrir Google Doc</a>' : '<span style="font-size:12px;color:var(--warning)">⏳ En attente de sync</span>';
+    var docLink = r.docUrl ? '<a href="' + safeUrl(r.docUrl) + '" target="_blank" rel="noopener" class="rapport-open-btn">📄 Ouvrir Google Doc</a>' : '<span style="font-size:12px;color:var(--warning)">⏳ En attente de sync</span>';
     var isOwner = currentAccount && r.cdsId === currentAccount.id;
     var editBtn = isOwner ? '<button class="btn btn-secondary btn-sm" onclick="editRapport(' + jsq(r.id) + ')" style="width:auto;font-size:12px;margin-top:6px">✏️ Modifier</button>' : '';
     var retryBtn = (isOwner && !r.docUrl) ? '<button class="btn btn-primary btn-sm" onclick="retryRapport(' + jsq(r.id) + ')" style="width:auto;font-size:12px;margin-top:6px">🔄 Réessayer la génération</button>' : '';
@@ -12944,7 +12952,7 @@ function renderRefRapportsList() {
 
   c.innerHTML = rapports.map(function(r, i) {
     var docLink = r.docUrl
-      ? '<a href="' + safeUrl(r.docUrl) + '" target="_blank" class="rapport-open-btn" onclick="event.stopPropagation()">📄 Ouvrir</a>'
+      ? '<a href="' + safeUrl(r.docUrl) + '" target="_blank" rel="noopener" class="rapport-open-btn" onclick="event.stopPropagation()">📄 Ouvrir</a>'
       : '<span style="font-size:12px;color:var(--warning)">⏳ Sync requise</span>';
     var deleteBtn = '<button class="btn-icon danger" onclick="event.stopPropagation();deleteRefRapport(' + jsq(r.id) + ')" title="Supprimer" style="margin-left:auto">&#128465;</button>';
     return '<div class="rapport-card fade-up" style="animation-delay:' + (i * 0.04) + 's">' +
@@ -13678,7 +13686,7 @@ function escHtml(str) {
 function eh(v) { return v === null || v === undefined ? '' : escHtml(String(v)); }
 function jsq(v) { return escHtml(JSON.stringify(v === null || v === undefined ? '' : String(v))); }
 function urlOk(u) { return /^https?:\/\//i.test(String(u || '').trim()); }
-function safeUrl(u) { u = String(u || '').trim(); return /^(javascript|vbscript|data):/i.test(u) ? '#' : escHtml(u); }
+function safeUrl(u) { u = String(u || '').trim(); return urlOk(u) ? escHtml(u) : '#'; }
 
 
 </script>
@@ -16654,7 +16662,7 @@ function imgDb() {
   if (_imgDb) return _imgDb;
   _imgDb = new Promise(function(res) {
     try {
-      var r = indexedDB.open('focus-images', 1);
+      var r = indexedDB.open(PFX + 'images', 1);
       r.onupgradeneeded = function() { r.result.createObjectStore('img'); };
       r.onsuccess = function() { res(r.result); };
       r.onerror = function() { res(null); };
