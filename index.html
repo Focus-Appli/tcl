@@ -16454,15 +16454,55 @@ var _mailPj = null;
 // la CCI dans son lien → adresses copiées, à coller dans le champ Cci.
 function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai) {
   emails = (emails || []).filter(Boolean);
-  try { if (emails.length && navigator.clipboard) navigator.clipboard.writeText(emails.join('; ')); } catch (e) {}
-  if (/Android|iPhone|iPad/i.test(navigator.userAgent)) {
-    var url = 'mailto:?' + (emails.length ? 'bcc=' + encodeURIComponent(emails.join(',')) + '&' : '') + 'subject=' + sujetEnc + '&body=' + corpsEnc;
-    if (delai) setTimeout(function() { window.location.href = url; }, delai); else window.location.href = url;
-    if (emails.length) showToast('✉️ ' + emails.length + ' destinataire(s) en CCI');
-  } else {
-    window.open('https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc + '&body=' + corpsEnc, '_blank');
-    if (emails.length) showToast('📋 ' + emails.length + ' adresse(s) copiée(s) : collez-les dans le champ Cci');
+  var mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  var lienSans = mobile ? 'mailto:?subject=' + sujetEnc + '&body=' + corpsEnc
+                        : 'https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc + '&body=' + corpsEnc;
+  var ouvrir = function(url) {
+    if (mobile) { if (delai) setTimeout(function() { window.location.href = url; }, delai); else window.location.href = url; }
+    else window.open(url, '_blank');
+  };
+  if (!emails.length) { ouvrir(lienSans); return; }
+  // v19.30 : liste courte sur téléphone → les adresses vont directement dans Cci
+  var lienBcc = 'mailto:?bcc=' + encodeURIComponent(emails.join(',')) + '&subject=' + sujetEnc + '&body=' + corpsEnc;
+  if (mobile && lienBcc.length <= 1800) {
+    ouvrir(lienBcc);
+    showToast('✉️ ' + emails.length + ' destinataire(s) en Cci');
+    return;
   }
+  // Liste longue (les applis mail coupent les liens de plus de ~2 000 caractères) ou ordinateur
+  // (Outlook Web ne remplit pas la Cci) : copie des adresses par un bouton, puis ouverture du mail
+  window._mailCci = { emails: emails, lien: lienSans, mobile: mobile };
+  ouvrirModalParam(
+    '<div style="font-size:15px;font-weight:700;margin-bottom:6px">✉️ ' + emails.length + ' destinataire(s) en Cci</div>' +
+    '<div style="font-size:12px;color:var(--dark-gray);line-height:1.6;margin-bottom:12px">' +
+      (mobile ? 'La liste est trop longue pour être remplie automatiquement par l\'appli mail.'
+              : 'Outlook ne permet pas de remplir le champ Cci automatiquement.') +
+      '<br><b>1.</b> Copiez les adresses · <b>2.</b> Ouvrez le mail · <b>3.</b> Collez-les dans le champ <b>Cci</b> (jamais dans « À »).</div>' +
+    '<button class="btn btn-primary mb-8" onclick="mailCciCopier()">📋 1. Copier les ' + emails.length + ' adresses</button>' +
+    '<button class="btn btn-secondary mb-8" onclick="mailCciOuvrir()">✉️ 2. Ouvrir le mail</button>' +
+    '<div id="mailcci-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin-bottom:10px"></div>' +
+    '<button class="btn btn-secondary" onclick="window._mailCci=null;fermerModalParam()">Fermer</button>');
+}
+function mailCciCopier() {
+  var m = window._mailCci; if (!m) return;
+  var txt = m.emails.join('; '), etat = document.getElementById('mailcci-etat');
+  var ok = function() { if (etat) etat.textContent = '✅ ' + m.emails.length + ' adresses copiées. Ouvrez le mail, appuyez dans le champ Cci et collez.'; };
+  var secours = function() {
+    var t = document.createElement('textarea');
+    t.value = txt; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(t); t.focus(); t.select(); try { t.setSelectionRange(0, txt.length); } catch (e) {}
+    var r = false; try { r = document.execCommand('copy'); } catch (e) {}
+    t.remove();
+    if (r) ok(); else if (etat) etat.textContent = '⚠️ Copie impossible sur cet appareil.';
+  };
+  try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, secours); else secours(); }
+  catch (e) { secours(); }
+}
+function mailCciOuvrir() {
+  var m = window._mailCci; if (!m) return;
+  window._mailCci = null;
+  fermerModalParam();
+  if (m.mobile) window.location.href = m.lien; else window.open(m.lien, '_blank');
 }
 function mailAvecFichiers(o) {
   o.emails = o.emails || [];
