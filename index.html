@@ -895,11 +895,11 @@ window.appliquerMarqueSplash(window.marqueInitiale());
     <!-- MOT DE PASSE OUBLIÉ — 2. saisie du nouveau mot de passe -->
     <div id="reset-nouveau" style="display:none;width:100%;max-width:360px">
       <div style="font-size:13px;color:var(--dark-gray);line-height:1.5;margin-bottom:16px">
-        Choisissez votre nouveau mot de passe. Six caractères minimum.
+        Choisissez votre nouveau mot de passe. 8 caractères minimum.
       </div>
       <div class="form-group">
         <label class="form-label" for="reset-pwd1">Nouveau mot de passe</label>
-        <input class="form-input" id="reset-pwd1" type="password" autocomplete="new-password" placeholder="Six caractères minimum" />
+        <input class="form-input" id="reset-pwd1" type="password" autocomplete="new-password" placeholder="8 caractères minimum" />
       </div>
       <div class="form-group">
         <label class="form-label" for="reset-pwd2">Confirmer</label>
@@ -1936,8 +1936,8 @@ window.appliquerMarqueSplash(window.marqueInitiale());
   </div>
   <div class="content">
     <div style="display:flex;gap:8px;margin-bottom:12px">
-      <input class="form-input" id="mes-mag-search" placeholder="🔍 Rechercher..." oninput="renderMesMagasins()" style="flex:1" />
-      <select class="form-select" id="mes-mag-enseigne" onchange="renderMesMagasins()" style="flex:1">
+      <input class="form-input" id="mes-mag-search" placeholder="🔍 Rechercher..." oninput="renderMesMagasinsDiffere()" style="flex:1" />
+      <select class="form-select" id="mes-mag-enseigne" onchange="_mesMagMax=100;renderMesMagasins()" style="flex:1">
         <option value="">Toutes enseignes</option>
       </select>
     </div>
@@ -3584,7 +3584,7 @@ var MODS = {
     cols: [
       { k: 'name', t: 'Nom', oblig: true, ex: 'Jean Dupont' },
       { k: 'username', t: 'Identifiant', oblig: true, ex: 'jdupont', aide: 'Sans espace' },
-      { k: 'password', t: 'Mot de passe', ex: '', aide: 'Obligatoire pour un nouveau compte (4 caractères minimum)' },
+      { k: 'password', t: 'Mot de passe', ex: '', aide: 'Obligatoire pour un nouveau compte (8 caractères minimum)' },
       { k: 'roles', t: 'Rôles', oblig: true, type: 'roles', ex: 'cds', aide: ROLES_EXCEL_AIDE },
       { k: 'sector', t: 'Secteur', ex: 'Ouest', aide: 'Obligatoire pour un CDS' },
       { k: 'enseignes', t: 'Enseignes (référent)', type: 'enseignes', ex: '' },
@@ -3595,7 +3595,8 @@ var MODS = {
       var u = String(l.username || '').trim().toLowerCase();
       if (/\s/.test(u)) return 'identifiant avec espace';
       var existe = (db.accounts || []).some(function(a) { return a.username === u; });
-      if (!existe && String(l.password || '').trim().length < 4) return 'mot de passe manquant pour un nouveau compte';
+      if (!existe && String(l.password || '').trim().length < 8) return 'mot de passe manquant ou trop court (8 caractères minimum)';
+      if (existe && String(l.password || '').trim() && String(l.password).trim().length < 8) return 'mot de passe trop court (8 caractères minimum)';
       if (enListe(l.roles).indexOf('cds') !== -1 && !String(l.sector || '').trim()) return 'secteur obligatoire pour un CDS';
       if (l.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(l.email).trim())) return 'email invalide';
       return '';
@@ -6188,6 +6189,12 @@ function initMesMagasins() {
   renderMesMagasins();
 }
 
+// v19.29 : 100 magasins affichés à la fois (manager/admin : 1 200 cartes d'un coup ralentissaient le téléphone)
+var _mesMagMax = 100;
+function renderMesMagasinsDiffere() {
+  clearTimeout(window._mesMagT);
+  window._mesMagT = setTimeout(function() { _mesMagMax = 100; renderMesMagasins(); }, 250);
+}
 function renderMesMagasins() {
   var search = (document.getElementById('mes-mag-search') || {}).value || '';
   var filterEns = (document.getElementById('mes-mag-enseigne') || {}).value || '';
@@ -6206,6 +6213,8 @@ function renderMesMagasins() {
     c.innerHTML = '<div class="empty-state"><div class="empty-state-icon">🏪</div><div class="empty-state-title">Aucun magasin</div></div>';
     return;
   }
+  var _mmTotal = pdvs.length;
+  pdvs = pdvs.slice(0, _mesMagMax);
   c.innerHTML = pdvs.map(function(p) {
     return '<div class="stat-card full mb-8">' +
       '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">' +
@@ -6224,7 +6233,10 @@ function renderMesMagasins() {
         'onblur="sauverCommentairePDV(' + jsq(p.id) + ',this.value)" ' +
         'style="font-size:12px;resize:vertical">' + escHtml(p.commentaire || '') + '</textarea>' +
     '</div>';
-  }).join('');
+  }).join('') + (_mmTotal > pdvs.length
+    ? '<button class="btn btn-secondary mb-8" onclick="_mesMagMax+=100;renderMesMagasins()">Afficher 100 magasins de plus (' + pdvs.length + ' / ' + _mmTotal + ')</button>' +
+      '<div style="font-size:12px;color:var(--dark-gray);text-align:center;margin-bottom:12px">Astuce : tapez un nom ou choisissez une enseigne pour aller plus vite</div>'
+    : '');
   
 }
 function syncPDVCommentairesOnReconnect() {
@@ -8751,7 +8763,7 @@ function validerNouveauMdp() {
   var p2 = ((document.getElementById('reset-pwd2') || {}).value) || '';
   var btn = document.getElementById('reset-nouveau-btn');
   if (!jeton) { showToast('❌ Lien incomplet — rouvrez celui du mail'); return; }
-  if (p1.length < 6) { showToast('❌ Six caractères minimum'); return; }
+  if (p1.length < 8) { showToast('❌ 8 caractères minimum'); return; }
   if (p1 !== p2) { showToast('❌ Les deux saisies sont différentes'); return; }
   if (!navigator.onLine) { showToast('📵 Hors ligne — une connexion est nécessaire'); return; }
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Enregistrement…'; }
@@ -11186,7 +11198,7 @@ function saveAccount() {
   // Obligatoire a la creation seulement : a la modification, un champ vide
   // veut dire « ne pas y toucher ».
   if (!id && !password) { showToast('❌ Mot de passe requis pour un nouveau compte'); return; }
-  if (password && password.length < 4) { showToast('❌ Mot de passe trop court (4 caractères minimum)'); return; }
+  if (password && password.length < 8) { showToast('❌ Mot de passe trop court (8 caractères minimum)'); return; }
   if (!roles.length) { showToast('❌ Au moins 1 rôle requis'); return; }
   if (roles.indexOf('cds') !== -1 && !sector) { showToast('❌ Secteur requis pour le rôle CDS'); return; }
 

@@ -59,9 +59,19 @@ function freshFetch(url) {
   return fetch(u.toString(), { cache: 'no-store', credentials: 'same-origin' });
 }
 
+// v5.4 : en-tête seul (quelques octets) : sert à savoir si la page a changé sans la retélécharger
+function freshHead(url) {
+  var u = new URL(url);
+  u.searchParams.set('_sw', Date.now());
+  return fetch(u.toString(), { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' });
+}
+
 // Réponse HTML "propre" (sans URL ni redirection d'origine) : évite les erreurs Safari
-function htmlResponse(text) {
-  return new Response(text, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+// v5.4 : l'empreinte (ETag) de la version gardée est notée dans X-Focus-Etag
+function htmlResponse(text, etag) {
+  var h = { 'Content-Type': 'text/html; charset=utf-8' };
+  if (etag) h['X-Focus-Etag'] = etag;
+  return new Response(text, { status: 200, headers: h });
 }
 
 function notifyClients(msg) {
@@ -78,7 +88,7 @@ self.addEventListener('install', function(e) {
       return caches.open(cacheNameForPath(path)).then(function(cache) {
         return freshFetch(self.location.origin + path).then(function(r) {
           if (!r || !r.ok) return;
-          return r.text().then(function(t) { return cache.put(self.location.origin + path, htmlResponse(t)); });
+          return r.text().then(function(t) { return cache.put(self.location.origin + path, htmlResponse(t, r.headers.get('etag'))); });
         }).catch(function() {});
       });
     }))
@@ -155,20 +165,33 @@ function handleHTML(req) {
       // Lu tout de suite : la copie locale pourra ensuite être envoyée à la page
       var oldTextP = cached ? cached.clone().text().catch(function() { return null; }) : Promise.resolve(null);
 
-      var network = freshFetch(req.url).then(function(r) {
+      // v5.4 : simple vérification de mise à jour (pas une navigation) avec une copie dont on connaît
+      // l'empreinte → on demande d'abord l'en-tête ; page inchangée = rien à télécharger (avant : ~320 Ko)
+      var etagLocal = cached ? (cached.headers.get('X-Focus-Etag') || '') : '';
+      var etagNet = '', INCHANGE = {};
+      var demande = (!isNavigate && etagLocal)
+        ? freshHead(req.url).then(function(h) {
+            var e = (h && h.ok) ? (h.headers.get('etag') || '') : '';
+            return (e && e === etagLocal) ? INCHANGE : freshFetch(req.url);
+          }, function() { return freshFetch(req.url); })
+        : freshFetch(req.url);
+      var network = demande.then(function(r) {
+        if (r === INCHANGE) return INCHANGE;
         if (!r || !r.ok) throw new Error('HTTP ' + (r && r.status));
+        etagNet = r.headers.get('etag') || '';
         return r.text();
       }).then(function(newText) {
+        if (newText === INCHANGE) { resolveBg(); return cached.clone(); }
         oldTextP.then(function(oldText) {
           var changed = oldText !== null && oldText !== newText;
-          return cache.put(key, htmlResponse(newText)).then(function() {
+          return cache.put(key, htmlResponse(newText, etagNet)).then(function() {
             // On prévient l'app seulement si elle affiche une ancienne version :
             // - vérification lancée par l'app (pas une navigation)
             // - ou page servie depuis le cache car le réseau était trop lent
             if (changed && (!isNavigate || servedFromCache)) return notifyClients({ type: 'UPDATE_AVAILABLE' });
           });
         }).catch(function() {}).then(function() { resolveBg(); });
-        return htmlResponse(newText);
+        return htmlResponse(newText, etagNet);
       });
       network.catch(function() { resolveBg(); });
 
