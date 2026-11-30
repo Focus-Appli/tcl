@@ -5830,16 +5830,7 @@ var texte = 'Bonjour,\n\n' + (o.titre || '') + '\n' + (o.sousTitre || '') + '\n\
 var sujetText = encodeURIComponent(sujet);
   var bodyText = encodeURIComponent(texte);
   var bcc = encodeURIComponent(emails.join(','));
-  var mailClassique = function() {
- var isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
- if (isMobile) {
-    window.location.href = 'mailto:' + decodeURIComponent(bcc) + '?subject=' + sujetText + '&body=' + bodyText;
-    showToast('💡 Pensez à déplacer les adresses en CCI');
- } else {
-    window.open('https://outlook.office365.com/mail/deeplink/compose?to=' + bcc + '&subject=' + sujetText + '&body=' + bodyText, '_blank');
-    showToast('💡 Pensez à déplacer les adresses en CCI dans Outlook');
-  }
-  };
+  var mailClassique = function() { ouvrirMailCci(emails, sujetText, bodyText); };   // v19.28 : CCI
   proposerEnvoiComm(o, emails, sujet, texte, texteSansLiens, mailClassique);
 }
 
@@ -8946,8 +8937,13 @@ function revokeAccountSessions() {
   }).catch(function() { showToast('⚠️ Échec réseau'); });
 }
 
+// v19.28 : clé assez précise pour ne jamais confondre deux saisies différentes
+// (avant : deux tableurs, deux formations ou deux envois de config écrasaient le premier)
 function apiQueueKey(p) {
-  return (p && p.action || '') + '|' + (p && (p.id || p.name) || '') + '|' + (p && p.enseigne || '');
+  if (!p) return '';
+  var tableaux = p.action === 'syncConfig' ? Object.keys(p).filter(function(k) { return Array.isArray(p[k]); }).sort().join(',') : '';
+  return [p.action || '', p.id || p.name || p.cdsId || (p.formation && p.formation.id) || '', p.enseigne || '', p.table || '',
+          p.tableurId || '', p.cle || '', p.champ || '', p.categorie || '', tableaux].join('|');
 }
 
 function queueApiCall(payload) {
@@ -8966,16 +8962,29 @@ function flushApiQueue() {
   ensureDbStructure();
   if (_flushingApiQueue || !navigator.onLine || !db.pendingApiCalls.length) return Promise.resolve();
   _flushingApiQueue = true;
+  // v19.28 : sans session valide, on garde tout (renvoi après reconnexion)
+  if (!sessionToken()) { _flushingApiQueue = false; return Promise.resolve(); }
   var batch = db.pendingApiCalls.slice();
   var chain = Promise.resolve();
-  var sent = [];
+  var faits = [], arret = false;
+  // v19.28 : on lit la réponse du serveur ; une saisie ne quitte la file que si elle est enregistrée
+  // (ou refusée définitivement). Session expirée, réseau, serveur muet : elle reste et repartira.
   batch.forEach(function(p) {
     chain = chain.then(function() {
-      return apiPost(p).then(function(ok) { if (ok) sent.push(apiQueueKey(p)); });
+      if (arret) return;
+      return apiPostJSON(p).then(function(res) {
+        if (res && res.status === 'ok') { faits.push(p); return; }
+        if (res && res.status === 'error' && res.code !== 401 && res.code !== 429) {
+          faits.push(p);   // refus définitif (droits, donnée invalide) : inutile de réessayer
+          try { logEvent('file-refus', String(p.action) + ' : ' + String(res.message || '')); } catch (e) {}
+          return;
+        }
+        arret = true;
+      }, function() { arret = true; });
     });
   });
   return chain.catch(function() {}).then(function() {
-    db.pendingApiCalls = db.pendingApiCalls.filter(function(p) { return sent.indexOf(apiQueueKey(p)) === -1; });
+    db.pendingApiCalls = db.pendingApiCalls.filter(function(p) { return faits.indexOf(p) === -1; });
     try { saveDB(); } catch (e) {}
     _flushingApiQueue = false;
     if (typeof updateNetworkUI === 'function') updateNetworkUI();
@@ -10151,7 +10160,21 @@ function applyPendingOpsLocally() {
 }
 
 function autoSyncPromos()     { syncDiff('promo'); }
-function autoSyncAccounts()   { syncDiff('account'); }
+function autoSyncAccounts()   { syncDiff('account'); oublierMotsDePasseLocaux(); }
+// v19.28 : une fois l'envoi préparé (copie dans la file), le mot de passe saisi est effacé de la base
+// locale ; la photo serveur est recalculée pour ne pas renvoyer le compte une 2e fois.
+function oublierMotsDePasseLocaux() {
+  var snap = db._snap && db._snap.account;
+  if (!snap) return;   // 1er lancement : l'envoi part tel quel, on n'y touche pas
+  var change = false;
+  (db.accounts || []).forEach(function(a) {
+    if (!a || !a.password) return;
+    delete a.password; change = true;
+    var k = syncKeyOf('account', a);
+    if (k && snap[k]) snap[k] = syncHash(a);
+  });
+  if (change) saveDB();
+}
 function autoSyncTemplates()  { syncDiff('template'); }
 function autoSyncEnseignes()  { syncDiff('enseigne'); }
 function autoSyncCategories() { syncDiff('category'); }
@@ -10934,6 +10957,8 @@ function showLogoutConfirm() {
 function logoutAccount() {
   if (_apercu) { quitterApercu(); return; }
   try { logEvent('logout', currentAccount ? (currentAccount.name || '') : ''); } catch(e) {}
+  // v19.28 : le jeton de CE téléphone est invalidé sur le serveur (les autres appareils restent connectés)
+  try { if (navigator.onLine && sessionToken()) apiPost({ action: 'logout' }, { keepalive: true }); } catch(e) {}
   currentAccount = null;
   currentCDS = null;
   currentFormateur = null;
@@ -11344,13 +11369,7 @@ function envoyerMailPromos() {
   var bcc = encodeURIComponent(emails.join(','));
   fermerMailPromosModal();
   var isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
-  if (isMobile) {
-    window.location.href = 'mailto:' + (emails.length ? decodeURIComponent(bcc) : '') + '?subject=' + sujetText + '&body=' + bodyText;
-    showToast('💡 Pensez à déplacer les adresses en CCI');
-  } else {
-    window.open('https://outlook.office365.com/mail/deeplink/compose?' + (emails.length ? 'to=' + bcc + '&' : '') + 'subject=' + sujetText + '&body=' + bodyText, '_blank');
-    showToast('💡 Pensez à déplacer les adresses en CCI dans Outlook');
-  }
+  ouvrirMailCci(emails, sujetText, bodyText);   // v19.28 : CCI
 }
 function initPromoScreen() {
   var btn = document.getElementById('btn-add-promo');
@@ -14405,7 +14424,7 @@ function validerMdpOblig() {
   var err = document.getElementById('mdp-o-err');
   var dire = function(t) { err.textContent = t; err.style.display = 'block'; };
   if (a.length < 8) return dire('8 caractères minimum.');
-  if (a === MDP_DEFAUT) return dire('Choisissez un mot de passe différent de celui fourni.');
+  if (a === MDP_DEFAUT || /^Depart-/i.test(a)) return dire('Choisissez un mot de passe différent de celui fourni.');
   if (a !== b) return dire('Les deux saisies ne correspondent pas.');
   if (!navigator.onLine) return dire('Connexion nécessaire pour enregistrer le mot de passe.');
   ensureDbStructure();
@@ -14571,7 +14590,7 @@ function testerConnexion() {
   var _slAvant = submitLogin;
   submitLogin = function() {
     var pw = ((document.getElementById('login-password') || {}).value || '').trim();
-    window._mdpSaisi = pw === MDP_DEFAUT;
+    window._mdpSaisi = pw === MDP_DEFAUT || /^Depart-/.test(pw);   // v19.28 : mot de passe de départ aléatoire
     _slAvant();
   };
   var _lsAvant = loginSuccess;
@@ -16418,6 +16437,21 @@ contenuITOTexte = function(txt) {
 // 1) partage du téléphone / de Windows (Outlook, Mail…) avec les fichiers joints
 // 2) sinon : les fichiers sont téléchargés puis le mail s'ouvre, il reste à les glisser dedans
 var _mailPj = null;
+// v19.28 : destinataires toujours en CCI (jamais visibles les uns des autres)
+// Téléphone : mailto avec bcc= (+ adresses copiées en secours). Ordinateur : Outlook Web n'accepte pas
+// la CCI dans son lien → adresses copiées, à coller dans le champ Cci.
+function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai) {
+  emails = (emails || []).filter(Boolean);
+  try { if (emails.length && navigator.clipboard) navigator.clipboard.writeText(emails.join('; ')); } catch (e) {}
+  if (/Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    var url = 'mailto:?' + (emails.length ? 'bcc=' + encodeURIComponent(emails.join(',')) + '&' : '') + 'subject=' + sujetEnc + '&body=' + corpsEnc;
+    if (delai) setTimeout(function() { window.location.href = url; }, delai); else window.location.href = url;
+    if (emails.length) showToast('✉️ ' + emails.length + ' destinataire(s) en CCI');
+  } else {
+    window.open('https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc + '&body=' + corpsEnc, '_blank');
+    if (emails.length) showToast('📋 ' + emails.length + ' adresse(s) copiée(s) : collez-les dans le champ Cci');
+  }
+}
 function mailAvecFichiers(o) {
   o.emails = o.emails || [];
   _mailPj = { o: o, fichiers: null };
@@ -16472,12 +16506,8 @@ function mailPjTelecharger() {
   var to = encodeURIComponent(o.emails.join(',')), sujet = encodeURIComponent(o.sujet),
       corps = encodeURIComponent(o.texte + '\n\n(' + P0.fichiers.length + ' pièce(s) jointe(s))');
   fermerModalParam(); _mailPj = null;
-  if (/Android|iPhone|iPad/i.test(navigator.userAgent)) {
-    setTimeout(function() { window.location.href = 'mailto:' + decodeURIComponent(to) + '?subject=' + sujet + '&body=' + corps; }, 800);
-  } else {
-    window.open('https://outlook.office365.com/mail/deeplink/compose?' + (o.emails.length ? 'to=' + to + '&' : '') + 'subject=' + sujet + '&body=' + corps, '_blank');
-  }
-  showToast('📎 Glissez les fichiers téléchargés dans le mail' + (o.emails.length ? ' · adresses en CCI' : ''));
+  ouvrirMailCci(o.emails, sujet, corps, 800);   // v19.28 : CCI
+  setTimeout(function() { showToast('📎 Glissez les fichiers téléchargés dans le mail'); }, 2600);
 }
 
 // Communications : pièces jointes réelles (plus jamais de liens)
@@ -16516,13 +16546,7 @@ envoyerMailPromos = function() {
   fermerMailPromosModal();
   if (fichiers.length) { mailAvecFichiers({ emails: emails, sujet: sujet, texte: texte, fichiers: fichiers }); return; }
   var bcc = encodeURIComponent(emails.join(',')), s = encodeURIComponent(sujet), b = encodeURIComponent(texte);
-  if (/Android|iPhone|iPad/i.test(navigator.userAgent)) {
-    window.location.href = 'mailto:' + emails.join(',') + '?subject=' + s + '&body=' + b;
-    showToast('💡 Pensez à déplacer les adresses en CCI');
-  } else {
-    window.open('https://outlook.office365.com/mail/deeplink/compose?' + (emails.length ? 'to=' + bcc + '&' : '') + 'subject=' + s + '&body=' + b, '_blank');
-    showToast('💡 Pensez à déplacer les adresses en CCI dans Outlook');
-  }
+  ouvrirMailCci(emails, s, b);   // v19.28 : CCI
 };
 </script>
 <!-- ═══════ v19.26 : DRIVE PRIVÉ — lecteur PDF intégré + images servies par l'appli ═══════ -->
