@@ -2582,7 +2582,6 @@ function renderTabGrille() {
       if (c.saisie || edition) {
         var jaune = c.saisie ? '#FFF3A0' : (fond || '#fff');
         r += '<td style="' + css + collant + 'background:' + jaune + '"><input data-i="' + i + '" data-ci="' + ci + '" value="' + tEsc(v) + '"' +
-          (tabEstNombre(v) || (c.saisie && tabVide(v)) ? ' inputmode="decimal"' : '') +
           ' onchange="tabCellule(this)" style="width:100%;border:0;background:transparent;padding:7px 6px;font-size:13px;font-family:inherit;color:inherit;outline-offset:-2px" /></td>';
       } else {
         r += '<td style="' + css + collant + 'padding:6px;background:' + (fond || '#fff') + ';color:' + tabTexteSur(fond || 'FFFFFF') + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + tEsc(v) + '">' + tEsc(v) + '</td>';
@@ -13774,7 +13773,7 @@ function jeuBandeau() {
   b.onclick = function() { goTo('screen-jeu'); };
   b.innerHTML = '<span style="font-size:28px">' + (fait ? '&#9989;' : '&#127919;') + '</span><div style="flex:1">' +
     '<div style="font-weight:700;font-size:14px">Jeu de la semaine' + jeuMesBadges(et) + '</div>' +
-    '<div style="font-size:12px;opacity:0.85">' + (fait ? 'Joué : ' + et.moi.bonnes + '/' + et.moi.total + ' — voir le classement' : 'À toi de jouer ! 15 s par question') + '</div></div>' +
+    '<div style="font-size:12px;opacity:0.85">' + (fait ? 'Joué : ' + et.moi.bonnes + '/' + et.moi.total + ' — voir le classement' : 'À toi de jouer ! ' + (et.secondes || 20) + ' s par question') + '</div></div>' +
     '<span style="font-size:18px;opacity:0.8">›</span>';
   c.insertBefore(b, c.firstChild);
 }
@@ -13907,10 +13906,11 @@ function jeuLancer(btn) {
   apiPostJSON({ action: 'jeuDemarrer' }).then(function(r) {
     if (r && r.status === 'ok' && r.deja) { jeuLocal('etat', r.etat); jeuAccueil(r.etat); return; }
     if (!r || r.status !== 'ok' || !r.questions || !r.questions.length) throw new Error((r && r.message) || 'réponse vide');
-    _jeu = { semaine: r.semaine, secondes: r.secondes || 15, questions: r.questions, i: 0, reponses: [] };
+    _jeu = { semaine: r.semaine, secondes: r.secondes || 20, questions: r.questions, i: 0, reponses: [] };
     jeuQuestion();
   }).catch(function(e) {
-    showToast('⚠️ ' + (e && e.message ? e.message : 'Échec réseau'));
+    var _m = e && e.message ? e.message : '';
+    showToast('⚠️ ' + (!_m || /load failed|failed to fetch|networkerror/i.test(_m) ? 'Serveur injoignable, réessaie dans quelques secondes' : _m));
     if (btn) { btn.disabled = false; btn.textContent = 'C\'est parti !'; }
   });
 }
