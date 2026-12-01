@@ -30,8 +30,8 @@
      ════════════════════════════════════════════════════════════════════ -->
 <script>
 window.APP_CONFIG = {
- "prefixe": "tcl_",
- "webhook": "https://script.google.com/macros/s/AKfycbxlTmAdO09y1k8_h3D4gkuYM4FoPRQHoIMND1BaCVLkPk7KISYc5xoc-oQ78s3naKFq/exec",
+ "prefixe": "canon_",
+ "webhook": "https://script.google.com/macros/s/AKfycbx8H_foSce4lTOn3Az5MsLbBxU2NywYUXRchZJK10kyBdWJKFezkMccd5luSrGR5j6iEw/exec",
  "parametres": {
   "nom": "Focus",
   "nomCourt": "Focus",
@@ -1448,7 +1448,7 @@ window.appliquerMarqueSplash(window.marqueInitiale());
 <!-- TEMPLATES — Liste (Référent/Manager/Admin) -->
 <div class="screen" id="screen-templates">
   <div class="topbar">
-    <button class="topbar-back" aria-label="Retour" onclick="goTo(hasRole('referent')?'screen-referent-rapports':'screen-home')">←</button>
+    <button class="topbar-back" aria-label="Retour" onclick="goTo('screen-home')">←</button>
     <span class="topbar-title">Templates de rapport</span>
     <button class="btn btn-primary btn-sm" onclick="document.getElementById('tpl-id').value='';goTo('screen-template-edit')" style="width:auto">+ Créer</button>
   </div>
@@ -7195,14 +7195,17 @@ function goBack() {
     goTo('screen-home');
   }
 }
-// Les boutons « Retour » qui renvoyaient toujours à l'accueil reviennent désormais à l'écran précédent
+// Tous les boutons « Retour » reviennent à l'écran précédent : l'historique ne peut que
+// raccourcir, donc aucune boucle possible entre deux écrans (v19.35)
 document.addEventListener('click', function(e) {
   var b = e.target && e.target.closest && e.target.closest('[aria-label="Retour"]');
   if (!b) return;
-  var oc = String(b.getAttribute('onclick') || '').replace(/\\/g, '').replace(/\s+/g, '');
-  if (oc !== "goTo('screen-home')") return;
-  if (_screenHistory.length < 2) return;   // déjà à un niveau de l'accueil : comportement d'origine
+  var oc = String(b.getAttribute('onclick') || '');
+  if (oc.indexOf('goTo(') === -1) return;   // jeu, quiz live, PLV, quiz en cours : gèrent leur propre sortie
+  if (_screenHistory.length < 2) return;    // pas d'historique : comportement d'origine du bouton
   e.preventDefault(); e.stopImmediatePropagation();
+  if (oc.indexOf('editingQuizId=null') !== -1) editingQuizId = null;
+  if (oc.indexOf('editingRapportId=null') !== -1) editingRapportId = null;
   goBack();
 }, true);
   // Bouton retour Android — intercepter popstate
@@ -16332,7 +16335,7 @@ function migrationControle() {
 function migrationAccueil() {
   if (!migrationSurNouvelle() || !/[?&]depuis=ancienne/.test(location.search)) return;
   try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
-  try { if (localStorage.getItem(PFX + 'migration_vue')) return; localStorage.setItem(PFX + 'migration_vue', '1'); } catch (e) {}
+  try { if (localStorage.getItem('canon_migration_vue')) return; localStorage.setItem('canon_migration_vue', '1'); } catch (e) {}
   setTimeout(function() { alert('Bienvenue sur la nouvelle adresse de l’application.\n\nReconnecte-toi, puis ajoute l’appli à ton écran d’accueil (menu du navigateur → « Ajouter à l’écran d’accueil »). Tu peux supprimer l’ancienne icône.'); }, 1500);
 }
 

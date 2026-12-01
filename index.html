@@ -30,8 +30,8 @@
      ════════════════════════════════════════════════════════════════════ -->
 <script>
 window.APP_CONFIG = {
- "prefixe": "tcl_",
- "webhook": "https://script.google.com/macros/s/AKfycbxlTmAdO09y1k8_h3D4gkuYM4FoPRQHoIMND1BaCVLkPk7KISYc5xoc-oQ78s3naKFq/exec",
+ "prefixe": "canon_",
+ "webhook": "https://script.google.com/macros/s/AKfycbx8H_foSce4lTOn3Az5MsLbBxU2NywYUXRchZJK10kyBdWJKFezkMccd5luSrGR5j6iEw/exec",
  "parametres": {
   "nom": "Focus",
   "nomCourt": "Focus",
@@ -1448,7 +1448,7 @@ window.appliquerMarqueSplash(window.marqueInitiale());
 <!-- TEMPLATES — Liste (Référent/Manager/Admin) -->
 <div class="screen" id="screen-templates">
   <div class="topbar">
-    <button class="topbar-back" aria-label="Retour" onclick="goTo(hasRole('referent')?'screen-referent-rapports':'screen-home')">←</button>
+    <button class="topbar-back" aria-label="Retour" onclick="goTo('screen-home')">←</button>
     <span class="topbar-title">Templates de rapport</span>
     <button class="btn btn-primary btn-sm" onclick="document.getElementById('tpl-id').value='';goTo('screen-template-edit')" style="width:auto">+ Créer</button>
   </div>
@@ -5725,10 +5725,10 @@ function filtrerMagasinsMail() {
   var pdvs = (db.pdvList || []).filter(function(p) {
     if (p.enseigne !== enseigne) return false;
     if (p.statut && p.statut !== 'actif') return false;
-  var selSecteur = document.getElementById('mail-offres-secteur');
-    var secteurFilter = selSecteur ? selSecteur.value : '';
-    if (secteurFilter) {
-      return p.secteur === secteurFilter;
+    var voitTout = currentAccount && (currentAccount.roles.indexOf('manager') !== -1 || currentAccount.roles.indexOf('admin') !== -1);
+    if (voitTout) {
+      var secteurFilter = document.getElementById('mail-offres-secteur').value;
+      return !secteurFilter || p.secteur === secteurFilter;
     }
     if (currentAccount && currentAccount.sector) {
       return p.secteur === currentAccount.sector;
@@ -7195,14 +7195,17 @@ function goBack() {
     goTo('screen-home');
   }
 }
-// Les boutons « Retour » qui renvoyaient toujours à l'accueil reviennent désormais à l'écran précédent
+// Tous les boutons « Retour » reviennent à l'écran précédent : l'historique ne peut que
+// raccourcir, donc aucune boucle possible entre deux écrans (v19.35)
 document.addEventListener('click', function(e) {
   var b = e.target && e.target.closest && e.target.closest('[aria-label="Retour"]');
   if (!b) return;
-  var oc = String(b.getAttribute('onclick') || '').replace(/\\/g, '').replace(/\s+/g, '');
-  if (oc !== "goTo('screen-home')") return;
-  if (_screenHistory.length < 2) return;   // déjà à un niveau de l'accueil : comportement d'origine
+  var oc = String(b.getAttribute('onclick') || '');
+  if (oc.indexOf('goTo(') === -1) return;   // jeu, quiz live, PLV, quiz en cours : gèrent leur propre sortie
+  if (_screenHistory.length < 2) return;    // pas d'historique : comportement d'origine du bouton
   e.preventDefault(); e.stopImmediatePropagation();
+  if (oc.indexOf('editingQuizId=null') !== -1) editingQuizId = null;
+  if (oc.indexOf('editingRapportId=null') !== -1) editingRapportId = null;
   goBack();
 }, true);
   // Bouton retour Android — intercepter popstate
@@ -16332,7 +16335,7 @@ function migrationControle() {
 function migrationAccueil() {
   if (!migrationSurNouvelle() || !/[?&]depuis=ancienne/.test(location.search)) return;
   try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
-  try { if (localStorage.getItem(PFX + 'migration_vue')) return; localStorage.setItem(PFX + 'migration_vue', '1'); } catch (e) {}
+  try { if (localStorage.getItem('canon_migration_vue')) return; localStorage.setItem('canon_migration_vue', '1'); } catch (e) {}
   setTimeout(function() { alert('Bienvenue sur la nouvelle adresse de l’application.\n\nReconnecte-toi, puis ajoute l’appli à ton écran d’accueil (menu du navigateur → « Ajouter à l’écran d’accueil »). Tu peux supprimer l’ancienne icône.'); }, 1500);
 }
 
@@ -16452,16 +16455,37 @@ var _mailPj = null;
 // v19.28 : destinataires toujours en CCI (jamais visibles les uns des autres)
 // Téléphone : mailto avec bcc= (+ adresses copiées en secours). Ordinateur : Outlook Web n'accepte pas
 // la CCI dans son lien → adresses copiées, à coller dans le champ Cci.
-function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai) {
+function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai, sansBrouillon) {
   emails = (emails || []).filter(Boolean);
   var mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  // v19.34 : ordinateur → brouillon prêt à envoyer (copier-coller gardé en secours)
+  if (!sansBrouillon && mailBrouillonPossible() &&
+      (emails.length || ('https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc + '&body=' + corpsEnc).length > 1500)) {
+    window._mailEml = { emails: emails, sujetEnc: sujetEnc, corpsEnc: corpsEnc };
+    ouvrirModalParam(
+      '<div style="font-size:15px;font-weight:700;margin-bottom:6px">✉️ Votre mail est prêt</div>' +
+      '<div style="font-size:12px;color:var(--dark-gray);line-height:1.6;margin-bottom:12px">' +
+        (emails.length ? emails.length + ' destinataire(s) déjà en Cci. ' : '') +
+        'Téléchargez le brouillon, ouvrez-le, vérifiez puis cliquez sur <b>Envoyer</b>.</div>' +
+      '<button class="btn btn-primary mb-8" onclick="mailBrouillonTexte()">📧 Télécharger le brouillon</button>' +
+      '<div id="mailcci-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin-bottom:10px"></div>' +
+      '<button class="btn btn-secondary mb-8" onclick="mailSansBrouillon()">Ça ne s\'ouvre pas ? Méthode copier-coller</button>' +
+      '<button class="btn btn-secondary" onclick="window._mailEml=null;fermerModalParam()">Terminé</button>');
+    return;
+  }
   var lienSans = mobile ? 'mailto:?subject=' + sujetEnc + '&body=' + corpsEnc
                         : 'https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc + '&body=' + corpsEnc;
+  // Ordinateur : un long texte dans le lien Outlook provoque l'erreur Microsoft AADSTS90015
+  var texteACopier = '';
+  if (!mobile && lienSans.length > 1500) {
+    texteACopier = decodeURIComponent(corpsEnc);
+    lienSans = 'https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc;
+  }
   var ouvrir = function(url) {
     if (mobile) { if (delai) setTimeout(function() { window.location.href = url; }, delai); else window.location.href = url; }
     else window.open(url, '_blank');
   };
-  if (!emails.length) { ouvrir(lienSans); return; }
+  if (!emails.length && !texteACopier) { ouvrir(lienSans); return; }
   // v19.30 : liste courte sur téléphone → les adresses vont directement dans Cci
   var lienBcc = 'mailto:?bcc=' + encodeURIComponent(emails.join(',')) + '&subject=' + sujetEnc + '&body=' + corpsEnc;
   if (mobile && lienBcc.length <= 1800) {
@@ -16471,7 +16495,18 @@ function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai) {
   }
   // Liste longue (les applis mail coupent les liens de plus de ~2 000 caractères) ou ordinateur
   // (Outlook Web ne remplit pas la Cci) : copie des adresses par un bouton, puis ouverture du mail
-  window._mailCci = { emails: emails, lien: lienSans, mobile: mobile };
+  window._mailCci = { emails: emails, lien: lienSans, mobile: mobile, texte: texteACopier };
+  if (texteACopier) {
+    ouvrirModalParam(
+      '<div style="font-size:15px;font-weight:700;margin-bottom:6px">✉️ Préparer le mail</div>' +
+      '<div style="font-size:12px;color:var(--dark-gray);line-height:1.6;margin-bottom:12px">Le texte est trop long pour être rempli automatiquement. Suivez les étapes, puis revenez sur cet onglet.</div>' +
+      '<button class="btn btn-primary mb-8" onclick="mailCciOuvrir()">✉️ 1. Ouvrir le mail</button>' +
+      '<button class="btn btn-secondary mb-8" onclick="mailCciCopier(\'texte\')">📋 2. Copier le texte (à coller dans le message)</button>' +
+      (emails.length ? '<button class="btn btn-secondary mb-8" onclick="mailCciCopier()">📋 3. Copier les ' + emails.length + ' adresses (à coller dans Cci)</button>' : '') +
+      '<div id="mailcci-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin-bottom:10px"></div>' +
+      '<button class="btn btn-secondary" onclick="window._mailCci=null;fermerModalParam()">Terminé</button>');
+    return;
+  }
   ouvrirModalParam(
     '<div style="font-size:15px;font-weight:700;margin-bottom:6px">✉️ ' + emails.length + ' destinataire(s) en Cci</div>' +
     '<div style="font-size:12px;color:var(--dark-gray);line-height:1.6;margin-bottom:12px">' +
@@ -16483,10 +16518,12 @@ function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai) {
     '<div id="mailcci-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin-bottom:10px"></div>' +
     '<button class="btn btn-secondary" onclick="window._mailCci=null;fermerModalParam()">Fermer</button>');
 }
-function mailCciCopier() {
+function mailCciCopier(quoi) {
   var m = window._mailCci; if (!m) return;
-  var txt = m.emails.join('; '), etat = document.getElementById('mailcci-etat');
-  var ok = function() { if (etat) etat.textContent = '✅ ' + m.emails.length + ' adresses copiées. Ouvrez le mail, appuyez dans le champ Cci et collez.'; };
+  var corps = quoi === 'texte';
+  var txt = corps ? m.texte : m.emails.join('; '), etat = document.getElementById('mailcci-etat');
+  var ok = function() { if (etat) etat.textContent = corps ? '✅ Texte copié. Dans Outlook, cliquez dans le message et collez (Ctrl+V).'
+    : '✅ ' + m.emails.length + ' adresses copiées. Dans le mail, cliquez dans le champ Cci et collez.'; };
   var secours = function() {
     var t = document.createElement('textarea');
     t.value = txt; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
@@ -16500,19 +16537,100 @@ function mailCciCopier() {
 }
 function mailCciOuvrir() {
   var m = window._mailCci; if (!m) return;
-  window._mailCci = null;
-  fermerModalParam();
+  if (!m.texte) { window._mailCci = null; fermerModalParam(); }   // texte à coller : la fenêtre reste ouverte
   if (m.mobile) window.location.href = m.lien; else window.open(m.lien, '_blank');
 }
+// ── Brouillon .eml : Outlook l'ouvre comme un nouveau message prêt à envoyer ──
+function mailBrouillonPossible() {
+  var ua = navigator.userAgent;
+  if (/Android|iPhone|iPad/i.test(ua)) return false;
+  return !(/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);   // iPad récent
+}
+function emlBase64(octets) {
+  var s = '';
+  for (var i = 0; i < octets.length; i += 32768) s += String.fromCharCode.apply(null, octets.subarray(i, i + 32768));
+  return btoa(s);
+}
+function emlLignes(b64) { return (b64.match(/.{1,76}/g) || []).join('\r\n'); }
+// En-tête avec accents : découpé en morceaux courts, sans couper un caractère
+function emlEntete(t) {
+  var enc = new TextEncoder(), morceaux = [], cur = '';
+  Array.from(String(t || '').replace(/[\r\n]+/g, ' ')).forEach(function(c) {
+    if (cur && enc.encode(cur + c).length > 42) { morceaux.push(cur); cur = ''; }
+    cur += c;
+  });
+  if (cur) morceaux.push(cur);
+  return morceaux.map(function(m) { return '=?UTF-8?B?' + emlBase64(enc.encode(m)) + '?='; }).join('\r\n ');
+}
+function emlAdresses(emails) {
+  var vus = {}, l = [];
+  (emails || []).forEach(function(e) {
+    String(e || '').split(/[\s;,<>]+/).forEach(function(a) {
+      if (/^[^@"()]+@[^@"()]+\.[^@"()]+$/.test(a) && !vus[a.toLowerCase()]) { vus[a.toLowerCase()] = true; l.push(a); }
+    });
+  });
+  return l;
+}
+// fichiers : [{ nom, type, b64 }]
+function construireEml(emails, sujet, texte, fichiers) {
+  var limite = 'focus-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  var html = escHtml(String(texte || '')).replace(/https?:\/\/[^\s<]+/g, function(u) { return '<a href="' + u + '">' + u + '</a>'; })
+    .replace(/\r?\n/g, '<br>\r\n');
+  html = '<html><body style="font-family:Calibri,Arial,sans-serif;font-size:11pt">' + html + '</body></html>';
+  var bcc = emlAdresses(emails);
+  var l = ['X-Unsent: 1', 'Message-ID: <' + limite + '@focus.local>', 'Subject: ' + emlEntete(sujet)];
+  if (bcc.length) l.push('Bcc: ' + bcc.join(',\r\n '));
+  l.push('MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="' + limite + '"', '',
+    '--' + limite, 'Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
+    emlLignes(emlBase64(new TextEncoder().encode(html))));
+  (fichiers || []).forEach(function(f) {
+    var etendu = encodeURIComponent(f.nom).replace(/['()*]/g, function(c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); });
+    l.push('--' + limite,
+      'Content-Type: ' + (f.type || 'application/octet-stream') + ';\r\n name="' + emlEntete(f.nom) + '"',
+      'Content-Disposition: attachment;\r\n filename*=UTF-8\'\'' + etendu,
+      'Content-Transfer-Encoding: base64', '', emlLignes(f.b64));
+  });
+  l.push('--' + limite + '--', '');
+  return l.join('\r\n');
+}
+function telechargerBrouillon(emails, sujet, texte, fichiers) {
+  var nom = ('Mail - ' + sujet).replace(/[\\\/:*?"<>|\r\n]+/g, ' ').slice(0, 80).trim() + '.eml';
+  telechargerBlob(new Blob([construireEml(emails, sujet, texte, fichiers)], { type: 'message/rfc822' }), nom);
+  var etat = document.getElementById('mailcci-etat') || document.getElementById('mailpj-etat');
+  if (etat) etat.textContent = '✅ Brouillon téléchargé : ouvrez le fichier (Téléchargements), vérifiez, puis Envoyer.';
+}
+function mailBrouillonTexte() {
+  var m = window._mailEml; if (!m) return;
+  telechargerBrouillon(m.emails, decodeURIComponent(m.sujetEnc), decodeURIComponent(m.corpsEnc), []);
+}
+function mailSansBrouillon() {
+  var m = window._mailEml; if (!m) return;
+  window._mailEml = null;
+  fermerModalParam();
+  ouvrirMailCci(m.emails, m.sujetEnc, m.corpsEnc, 0, true);
+}
+function mailPjBrouillon() {
+  var P0 = _mailPj; if (!P0 || !P0.fichiers) { showToast('⏳ Fichiers en préparation'); return; }
+  Promise.all(P0.fichiers.map(function(f) {
+    return f.blob.arrayBuffer().then(function(buf) {
+      return { nom: f.nom, type: f.blob.type || 'application/pdf', b64: emlBase64(new Uint8Array(buf)) };
+    });
+  })).then(function(l) {
+    telechargerBrouillon(P0.o.emails, P0.o.sujet, P0.o.texte, l);
+  }).catch(function(err) { showToast('⚠️ Brouillon impossible : ' + err.message); });
+}
+
 function mailAvecFichiers(o) {
   o.emails = o.emails || [];
   _mailPj = { o: o, fichiers: null };
   var share = commPartageFichiersPossible();
+  var brouillon = mailBrouillonPossible();
   ouvrirModalParam('<div style="font-size:15px;font-weight:700;margin-bottom:6px">' + escHtml(o.sujet) + '</div>' +
     '<div style="font-size:12px;color:var(--dark-gray);margin-bottom:12px">' + o.fichiers.length + ' pièce(s) jointe(s)' +
-      (o.emails.length ? ' · ' + o.emails.length + ' destinataire(s) — les adresses seront copiées : collez-les en CCI' : '') + '</div>' +
-    (share ? '<button class="btn btn-primary mb-8 mailpj-btn" onclick="mailPjPartager()" disabled>📎 Mail avec les fichiers joints</button>' : '') +
-    '<button class="btn ' + (share ? 'btn-secondary' : 'btn-primary') + ' mb-8 mailpj-btn" onclick="mailPjTelecharger()" disabled>⬇️ Télécharger les fichiers et ouvrir le mail</button>' +
+      (o.emails.length ? ' · ' + o.emails.length + ' destinataire(s)' + (brouillon ? ' en Cci' : ' — les adresses seront copiées : collez-les en CCI') : '') + '</div>' +
+    (brouillon ? '<button class="btn btn-primary mb-8 mailpj-btn" onclick="mailPjBrouillon()" disabled>📧 Télécharger le brouillon (fichiers joints)</button>' : '') +
+    (share ? '<button class="btn ' + (brouillon ? 'btn-secondary' : 'btn-primary') + ' mb-8 mailpj-btn" onclick="mailPjPartager()" disabled>📎 Mail avec les fichiers joints</button>' : '') +
+    '<button class="btn ' + (share || brouillon ? 'btn-secondary' : 'btn-primary') + ' mb-8 mailpj-btn" onclick="mailPjTelecharger()" disabled>⬇️ Télécharger les fichiers et ouvrir le mail</button>' +
     '<div id="mailpj-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin:-2px 0 12px">⏳ Préparation des fichiers…</div>' +
     '<button class="btn btn-secondary" onclick="_mailPj=null;fermerModalParam()">Annuler</button>');
   var etat = function(t) { var e = document.getElementById('mailpj-etat'); if (e) e.textContent = t; };
@@ -16558,7 +16676,7 @@ function mailPjTelecharger() {
   var to = encodeURIComponent(o.emails.join(',')), sujet = encodeURIComponent(o.sujet),
       corps = encodeURIComponent(o.texte + '\n\n(' + P0.fichiers.length + ' pièce(s) jointe(s))');
   fermerModalParam(); _mailPj = null;
-  ouvrirMailCci(o.emails, sujet, corps, 800);   // v19.28 : CCI
+  ouvrirMailCci(o.emails, sujet, corps, 800, true);   // v19.28 : CCI
   setTimeout(function() { showToast('📎 Glissez les fichiers téléchargés dans le mail'); }, 2600);
 }
 
