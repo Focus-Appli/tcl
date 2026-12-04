@@ -17458,5 +17458,191 @@ function veilleRenderDashCDS() {
 // Accueil déjà affiché avant le chargement de ce module : on redessine les tuiles
 try { if (currentAccount) renderHomeRoleCards(); } catch (e) {}
 </script>
+<!-- ═══════ TUILES D'ACCUEIL PAR RÔLE (v19.36 beta) ═══════ -->
+<script>
+// Le manager choisit, rôle par rôle, les tuiles de l'accueil et leur ordre.
+// Réglage enregistré dans le paramètre client « accueilRoles » (onglet Parametres) :
+//   { "cds": { "t": ["quiz","dashcds",…], "v": 1733312345678 }, … }
+//   t = tuiles affichées, dans l'ordre ; les autres sont masquées pour ce rôle
+//   v = date d'« imposition » : les accueils personnalisés plus anciens sont remplacés
+(function() {
+  var ecran = document.createElement('div');
+  ecran.className = 'screen';
+  ecran.id = 'screen-tuiles-roles';
+  ecran.innerHTML = '<div class="topbar"><button class="topbar-back" aria-label="Retour" onclick="goTo(\'screen-admin\')">←</button>' +
+    '<span class="topbar-title">Tuiles d\'accueil par rôle</span></div><div class="content" id="tr-zone"></div>';
+  document.body.appendChild(ecran);
+
+  // Jeu de la semaine et Quiz live : désactivables comme les autres modules
+  if (!MODULES.some(function(m) { return m.k === 'jeu'; })) MODULES.push({ k: 'jeu', lbl: 'Jeu de la semaine', ic: '🎯', acces: ['jeu', 'jeustats'] });
+  if (!MODULES.some(function(m) { return m.k === 'live'; })) MODULES.push({ k: 'live', lbl: 'Quiz live', ic: '⚡', acces: ['live'] });
+
+  // Entrée dans Administration › Équipe
+  var _ba = blocsAdmin;
+  blocsAdmin = function() {
+    var b = _ba.apply(this, arguments);
+    if (hasRole('manager')) b.forEach(function(x) {
+      if (x.titre !== 'Équipe') return;
+      var i = x.items.map(function(it) { return it.lbl; }).indexOf('Rôles et accès');
+      x.items.splice(i > -1 ? i + 1 : x.items.length, 0, { ic: '🏠', lbl: 'Tuiles d\'accueil', go: "goTo('screen-tuiles-roles')", s: 'Tuiles affichées et ordre, rôle par rôle' });
+    });
+    return b;
+  };
+
+  var _ose = onScreenEnter;
+  onScreenEnter = function(id) { _ose(id); if (id === 'screen-tuiles-roles') trOuvrir(); };
+
+  // Tuile masquée par le manager pour tous les rôles de la personne → indisponible
+  var _ta = tuileAutorisee;
+  tuileAutorisee = function(t) {
+    if (!_ta.apply(this, arguments)) return false;
+    if (t.k === 'sync') return true;
+    var cfg = accueilRoles(), roles = (currentAccount && currentAccount.roles) || [];
+    if (!roles.length) return true;
+    return roles.some(function(r) { return !cfg[r] || cfg[r].t.indexOf(t.k) !== -1; });
+  };
+  // Accueil par défaut : celui réglé par le manager pour le rôle principal
+  var _tpd = tuilesParDefaut;
+  tuilesParDefaut = function() {
+    var c = accueilDuCompte();
+    return c ? c.t.slice() : _tpd.apply(this, arguments);
+  };
+  // Accueil « imposé » : remplace une seule fois les accueils personnalisés plus anciens
+  var _tc = tuilesChoisies;
+  tuilesChoisies = function() {
+    try {
+      if (currentAccount) {
+        var c = accueilDuCompte(), cle = PFX + 'accueil_v_' + currentAccount.id;
+        if (c && c.v && Number(localStorage.getItem(cle) || 0) < c.v) {
+          localStorage.removeItem(clePersoTuiles());
+          localStorage.setItem(PFX + 'veille_tuile_' + currentAccount.id, '1');
+          localStorage.setItem(cle, String(c.v));
+        }
+      }
+    } catch (e) {}
+    return _tc.apply(this, arguments);
+  };
+})();
+
+var ORDRE_ROLES = ['manager', 'admin', 'cds', 'formateur', 'referent'];
+function accueilRoles() {
+  var o = {};
+  try { o = JSON.parse(P('accueilRoles') || '{}') || {}; } catch (e) { o = {}; }
+  Object.keys(o).forEach(function(r) { if (!o[r] || !Array.isArray(o[r].t)) delete o[r]; });
+  return o;
+}
+// Réglage du rôle principal de la personne (manager > admin > CDS > formateur > référent > rôles perso)
+function accueilDuCompte() {
+  if (!currentAccount) return null;
+  var cfg = accueilRoles(), roles = (currentAccount.roles || []).slice();
+  roles.sort(function(a, b) {
+    var ia = ORDRE_ROLES.indexOf(a), ib = ORDRE_ROLES.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+  for (var i = 0; i < roles.length; i++) if (cfg[roles[i]]) return cfg[roles[i]];
+  return null;
+}
+
+// ── Écran du manager ────────────────────────────────────────────────
+var _tr = { role: 'cds', ordre: [], on: {}, impose: false };
+
+function trRoles() {
+  return ROLES_BASE.map(function(b) { return { id: b.id, nom: b.nom }; })
+    .concat((db.rolesPerso || []).map(function(r) { return { id: r.id, nom: r.nom }; }));
+}
+// Tuiles qu'un rôle peut ouvrir (module actif + accès du rôle)
+function trTuilesDuRole(r) {
+  return TUILES.filter(function(t) {
+    if (accesDesactive(t.k)) return false;
+    if (t.k === 'ito' && !ITO_ENSEIGNES.length) return false;
+    if (r === 'manager' || ACCES_TOUS.indexOf(t.k) !== -1) return true;
+    return accesDuRole(r).indexOf(t.k) !== -1;
+  });
+}
+// Accueil d'origine d'un rôle (avant tout réglage)
+function trDefautRole(r) {
+  var base = { manager: ['promo','formation','quiz','rapports','magasins','ito','templates','anomalie','outils','tableurs'],
+    admin: ['promo','formation','quiz','rapports','magasins','ito','templates','anomalie','outils','tableurs'],
+    cds: ['quiz','dashcds','rapports','magasins','promo','ito','formation','anomalie','outils','tableurs'],
+    formateur: ['formateur','rapports','promo','anomalie','outils','tableurs'],
+    referent: ['enseignes','rapports','promo','templates','anomalie','outils','tableurs'] }[r];
+  var dispo = trTuilesDuRole(r).map(function(t) { return t.k; });
+  var l = (base || ['rapports','promo','anomalie','outils','tableurs']).concat(['veille']);
+  if (!base) dispo.forEach(function(k) { if (k !== 'sync' && l.indexOf(k) === -1) l.push(k); });
+  return l.filter(function(k) { return dispo.indexOf(k) !== -1; });
+}
+
+function trOuvrir() {
+  if (!hasRole('manager')) { goTo('screen-home'); return; }
+  if (!trRoles().some(function(r) { return r.id === _tr.role; })) _tr.role = 'cds';
+  trCharger(_tr.role);
+}
+function trCharger(r) {
+  _tr.role = r; _tr.impose = false;
+  var cfg = accueilRoles()[r];
+  var dispo = trTuilesDuRole(r).map(function(t) { return t.k; });
+  var actives = cfg ? cfg.t.filter(function(k) { return dispo.indexOf(k) !== -1; }) : trDefautRole(r);
+  _tr.ordre = actives.concat(dispo.filter(function(k) { return actives.indexOf(k) === -1; }));
+  _tr.on = {}; actives.forEach(function(k) { _tr.on[k] = true; });
+  trRendu();
+}
+function trRendu() {
+  var z = document.getElementById('tr-zone');
+  if (!z) return;
+  var parK = {}; TUILES.forEach(function(t) { parK[t.k] = t; });
+  var cfg = accueilRoles()[_tr.role];
+  var h = '<div style="font-size:12.5px;color:var(--dark-gray);line-height:1.5;margin-bottom:12px">Cochez les tuiles que ce rôle voit sur son accueil, flèches pour l’ordre. ' +
+    'Une tuile décochée disparaît pour ce rôle, même dans « Personnaliser l’accueil ». Pour couper une fonction pour tout le monde : Paramétrage & données › Modules.</div>' +
+    '<div class="form-group"><label class="form-label">Rôle</label><select class="form-select" onchange="trCharger(this.value)">' +
+    trRoles().map(function(r) { return '<option value="' + eh(r.id) + '"' + (r.id === _tr.role ? ' selected' : '') + '>' + eh(r.nom) + (accueilRoles()[r.id] ? ' ✓' : '') + '</option>'; }).join('') +
+    '</select><div style="font-size:11.5px;color:var(--dark-gray);margin-top:4px">' + (cfg ? 'Accueil réglé pour ce rôle' : 'Accueil d’origine (pas encore réglé)') + '</div></div>';
+  h += '<div style="background:var(--white);border-radius:12px;box-shadow:var(--shadow);padding:4px 12px;margin-bottom:12px">' +
+    _tr.ordre.map(function(k, i) {
+      var t = parK[k]; if (!t) return '';
+      var on = !!_tr.on[k];
+      return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;' + (i ? 'border-top:1px solid var(--beige);' : '') + (on ? '' : 'opacity:0.5') + '">' +
+        '<input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="_tr.on[' + jsq(k) + ']=this.checked;trRendu()" style="width:20px;height:20px;flex-shrink:0">' +
+        '<span style="width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,' + t.c[0] + ',' + t.c[1] + ');color:#fff;font-size:15px;flex-shrink:0">' + t.ic + '</span>' +
+        '<span style="flex:1;font-size:14px">' + libelleTuile(t) + '</span>' +
+        '<button class="btn-icon" onclick="trDeplacer(' + i + ',-1)"' + (i === 0 ? ' disabled style="opacity:0.25"' : '') + '>⬆️</button>' +
+        '<button class="btn-icon" onclick="trDeplacer(' + i + ',1)"' + (i === _tr.ordre.length - 1 ? ' disabled style="opacity:0.25"' : '') + '>⬇️</button></div>';
+    }).join('') + '</div>';
+  h += '<label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;margin-bottom:14px;cursor:pointer">' +
+    '<input type="checkbox" ' + (_tr.impose ? 'checked' : '') + ' onchange="_tr.impose=this.checked" style="width:20px;height:20px;flex-shrink:0;margin-top:1px">' +
+    '<span><b>Imposer cet accueil maintenant</b><br><span style="font-size:11.5px;color:var(--dark-gray)">Remplace les accueils déjà personnalisés par les comptes de ce rôle (ils pourront re-personnaliser ensuite). Sinon, il ne sert que d’accueil par défaut.</span></span></label>';
+  h += '<button class="btn btn-primary mb-8" onclick="trEnregistrer()">💾 Enregistrer pour ce rôle</button>';
+  if (cfg) h += '<button class="btn btn-secondary" onclick="trRetablir()">↺ Revenir à l’accueil d’origine</button>';
+  z.innerHTML = h;
+}
+function trDeplacer(i, sens) {
+  var j = i + sens;
+  if (j < 0 || j >= _tr.ordre.length) return;
+  var x = _tr.ordre[i]; _tr.ordre[i] = _tr.ordre[j]; _tr.ordre[j] = x;
+  trRendu();
+}
+function trSauver(cfg, msg) {
+  var p = Object.assign({}, db.parametres || {});
+  if (Object.keys(cfg).length) p.accueilRoles = JSON.stringify(cfg); else delete p.accueilRoles;
+  db.parametres = p;
+  saveDB();
+  try { renderHomeRoleCards(); } catch (e) {}
+  trRendu();
+  envoyerParametres().then(function(ok) { showToast(ok ? msg : '⏳ Gardé sur ce téléphone, envoi à réessayer'); });
+}
+function trEnregistrer() {
+  if (!hasRole('manager')) return;
+  var t = _tr.ordre.filter(function(k) { return _tr.on[k]; });
+  if (!t.length && !demander('trVide', 'Aucune tuile cochée : l’accueil de ce rôle sera vide. Continuer ?', trEnregistrer, this, arguments)) return;
+  var cfg = accueilRoles(), avant = cfg[_tr.role];
+  cfg[_tr.role] = { t: t, v: _tr.impose ? Date.now() : ((avant && avant.v) || 0) };
+  trSauver(cfg, _tr.impose ? '✅ Accueil imposé à ce rôle' : '✅ Accueil du rôle enregistré');
+}
+function trRetablir() {
+  if (!demander('trRetablir', 'Revenir à l’accueil d’origine pour ce rôle ?', trRetablir, this, arguments)) return;
+  var cfg = accueilRoles(); delete cfg[_tr.role];
+  trSauver(cfg, '↺ Accueil d’origine rétabli');
+  trCharger(_tr.role);
+}
+</script>
 </body>
 </html>
