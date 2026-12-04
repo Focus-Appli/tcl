@@ -16952,6 +16952,28 @@ imgScanner(document.body);
   PARAM_ECRANS.Veille = 'Veille concurrentielle';
   TUILES.splice(TUILES.length - 1, 0, { k: 'veille', ic: '&#128269;', lbl: 'Veille concurrentielle', go: "goTo('screen-veille')", c: ['#5B6CC2', '#36428A'] });
 
+  // Les accueils par défaut et personnalisés ne connaissent pas la nouvelle tuile :
+  // on l'ajoute une fois pour chacun (ensuite, « Personnaliser l'accueil » permet de la retirer)
+  var _tc = tuilesChoisies;
+  tuilesChoisies = function() {
+    var l = _tc.apply(this, arguments);
+    try {
+      if (!currentAccount || l.some(function(t) { return t.k === 'veille'; })) return l;
+      var t = TUILES.filter(function(x) { return x.k === 'veille'; })[0];
+      if (!t || !tuileAutorisee(t)) return l;
+      var vu = PFX + 'veille_tuile_' + currentAccount.id, perso = null;
+      try { perso = JSON.parse(localStorage.getItem(clePersoTuiles()) || 'null'); } catch (e) {}
+      if (Array.isArray(perso)) {
+        if (localStorage.getItem(vu)) return l;   // déjà ajoutée une fois, puis retirée volontairement
+        perso.push('veille');
+        localStorage.setItem(clePersoTuiles(), JSON.stringify(perso));
+      }
+      localStorage.setItem(vu, '1');
+      l.push(t);
+    } catch (e) {}
+    return l;
+  };
+
   // Onglet « Veille » dans le tableau de bord manager
   var tabs = document.getElementById('cc-tabs');
   var dashContent = document.querySelector('#screen-mgr-dashboard > .content');
