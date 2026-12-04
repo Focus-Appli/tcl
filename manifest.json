@@ -2,7 +2,7 @@
   "name": "Focus",
   "short_name": "Focus",
   "description": "Focus",
-  "id": "./index.html",
+  "id": "/tcl/index.html",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
