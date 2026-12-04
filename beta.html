@@ -269,7 +269,7 @@ window.appliquerMarqueSplash = function(m) {
 };
 window.appliquerMarqueSplash(window.marqueInitiale());
 </script>
-<meta name="apple-mobile-web-app-title" content="Focus">
+<meta name="apple-mobile-web-app-title" content="Focus TCL">
 <title>Focus</title>
 <template id="__bundler_thumbnail" data-bg-color="#CC0000">
   <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
@@ -5725,10 +5725,10 @@ function filtrerMagasinsMail() {
   var pdvs = (db.pdvList || []).filter(function(p) {
     if (p.enseigne !== enseigne) return false;
     if (p.statut && p.statut !== 'actif') return false;
-  var selSecteur = document.getElementById('mail-offres-secteur');
-    var secteurFilter = selSecteur ? selSecteur.value : '';
-    if (secteurFilter) {
-      return p.secteur === secteurFilter;
+    var voitTout = currentAccount && (currentAccount.roles.indexOf('manager') !== -1 || currentAccount.roles.indexOf('admin') !== -1);
+    if (voitTout) {
+      var secteurFilter = document.getElementById('mail-offres-secteur').value;
+      return !secteurFilter || p.secteur === secteurFilter;
     }
     if (currentAccount && currentAccount.sector) {
       return p.secteur === currentAccount.sector;
@@ -16455,16 +16455,37 @@ var _mailPj = null;
 // v19.28 : destinataires toujours en CCI (jamais visibles les uns des autres)
 // Téléphone : mailto avec bcc= (+ adresses copiées en secours). Ordinateur : Outlook Web n'accepte pas
 // la CCI dans son lien → adresses copiées, à coller dans le champ Cci.
-function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai) {
+function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai, sansBrouillon) {
   emails = (emails || []).filter(Boolean);
   var mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  // v19.34 : ordinateur → brouillon prêt à envoyer (copier-coller gardé en secours)
+  if (!sansBrouillon && mailBrouillonPossible() &&
+      (emails.length || ('https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc + '&body=' + corpsEnc).length > 1500)) {
+    window._mailEml = { emails: emails, sujetEnc: sujetEnc, corpsEnc: corpsEnc };
+    ouvrirModalParam(
+      '<div style="font-size:15px;font-weight:700;margin-bottom:6px">✉️ Votre mail est prêt</div>' +
+      '<div style="font-size:12px;color:var(--dark-gray);line-height:1.6;margin-bottom:12px">' +
+        (emails.length ? emails.length + ' destinataire(s) déjà en Cci. ' : '') +
+        'Téléchargez le brouillon, ouvrez-le, vérifiez puis cliquez sur <b>Envoyer</b>.</div>' +
+      '<button class="btn btn-primary mb-8" onclick="mailBrouillonTexte()">📧 Télécharger le brouillon</button>' +
+      '<div id="mailcci-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin-bottom:10px"></div>' +
+      '<button class="btn btn-secondary mb-8" onclick="mailSansBrouillon()">Ça ne s\'ouvre pas ? Méthode copier-coller</button>' +
+      '<button class="btn btn-secondary" onclick="window._mailEml=null;fermerModalParam()">Terminé</button>');
+    return;
+  }
   var lienSans = mobile ? 'mailto:?subject=' + sujetEnc + '&body=' + corpsEnc
                         : 'https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc + '&body=' + corpsEnc;
+  // Ordinateur : un long texte dans le lien Outlook provoque l'erreur Microsoft AADSTS90015
+  var texteACopier = '';
+  if (!mobile && lienSans.length > 1500) {
+    texteACopier = decodeURIComponent(corpsEnc);
+    lienSans = 'https://outlook.office365.com/mail/deeplink/compose?subject=' + sujetEnc;
+  }
   var ouvrir = function(url) {
     if (mobile) { if (delai) setTimeout(function() { window.location.href = url; }, delai); else window.location.href = url; }
     else window.open(url, '_blank');
   };
-  if (!emails.length) { ouvrir(lienSans); return; }
+  if (!emails.length && !texteACopier) { ouvrir(lienSans); return; }
   // v19.30 : liste courte sur téléphone → les adresses vont directement dans Cci
   var lienBcc = 'mailto:?bcc=' + encodeURIComponent(emails.join(',')) + '&subject=' + sujetEnc + '&body=' + corpsEnc;
   if (mobile && lienBcc.length <= 1800) {
@@ -16474,7 +16495,18 @@ function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai) {
   }
   // Liste longue (les applis mail coupent les liens de plus de ~2 000 caractères) ou ordinateur
   // (Outlook Web ne remplit pas la Cci) : copie des adresses par un bouton, puis ouverture du mail
-  window._mailCci = { emails: emails, lien: lienSans, mobile: mobile };
+  window._mailCci = { emails: emails, lien: lienSans, mobile: mobile, texte: texteACopier };
+  if (texteACopier) {
+    ouvrirModalParam(
+      '<div style="font-size:15px;font-weight:700;margin-bottom:6px">✉️ Préparer le mail</div>' +
+      '<div style="font-size:12px;color:var(--dark-gray);line-height:1.6;margin-bottom:12px">Le texte est trop long pour être rempli automatiquement. Suivez les étapes, puis revenez sur cet onglet.</div>' +
+      '<button class="btn btn-primary mb-8" onclick="mailCciOuvrir()">✉️ 1. Ouvrir le mail</button>' +
+      '<button class="btn btn-secondary mb-8" onclick="mailCciCopier(\'texte\')">📋 2. Copier le texte (à coller dans le message)</button>' +
+      (emails.length ? '<button class="btn btn-secondary mb-8" onclick="mailCciCopier()">📋 3. Copier les ' + emails.length + ' adresses (à coller dans Cci)</button>' : '') +
+      '<div id="mailcci-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin-bottom:10px"></div>' +
+      '<button class="btn btn-secondary" onclick="window._mailCci=null;fermerModalParam()">Terminé</button>');
+    return;
+  }
   ouvrirModalParam(
     '<div style="font-size:15px;font-weight:700;margin-bottom:6px">✉️ ' + emails.length + ' destinataire(s) en Cci</div>' +
     '<div style="font-size:12px;color:var(--dark-gray);line-height:1.6;margin-bottom:12px">' +
@@ -16486,10 +16518,12 @@ function ouvrirMailCci(emails, sujetEnc, corpsEnc, delai) {
     '<div id="mailcci-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin-bottom:10px"></div>' +
     '<button class="btn btn-secondary" onclick="window._mailCci=null;fermerModalParam()">Fermer</button>');
 }
-function mailCciCopier() {
+function mailCciCopier(quoi) {
   var m = window._mailCci; if (!m) return;
-  var txt = m.emails.join('; '), etat = document.getElementById('mailcci-etat');
-  var ok = function() { if (etat) etat.textContent = '✅ ' + m.emails.length + ' adresses copiées. Ouvrez le mail, appuyez dans le champ Cci et collez.'; };
+  var corps = quoi === 'texte';
+  var txt = corps ? m.texte : m.emails.join('; '), etat = document.getElementById('mailcci-etat');
+  var ok = function() { if (etat) etat.textContent = corps ? '✅ Texte copié. Dans Outlook, cliquez dans le message et collez (Ctrl+V).'
+    : '✅ ' + m.emails.length + ' adresses copiées. Dans le mail, cliquez dans le champ Cci et collez.'; };
   var secours = function() {
     var t = document.createElement('textarea');
     t.value = txt; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
@@ -16503,19 +16537,100 @@ function mailCciCopier() {
 }
 function mailCciOuvrir() {
   var m = window._mailCci; if (!m) return;
-  window._mailCci = null;
-  fermerModalParam();
+  if (!m.texte) { window._mailCci = null; fermerModalParam(); }   // texte à coller : la fenêtre reste ouverte
   if (m.mobile) window.location.href = m.lien; else window.open(m.lien, '_blank');
 }
+// ── Brouillon .eml : Outlook l'ouvre comme un nouveau message prêt à envoyer ──
+function mailBrouillonPossible() {
+  var ua = navigator.userAgent;
+  if (/Android|iPhone|iPad/i.test(ua)) return false;
+  return !(/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);   // iPad récent
+}
+function emlBase64(octets) {
+  var s = '';
+  for (var i = 0; i < octets.length; i += 32768) s += String.fromCharCode.apply(null, octets.subarray(i, i + 32768));
+  return btoa(s);
+}
+function emlLignes(b64) { return (b64.match(/.{1,76}/g) || []).join('\r\n'); }
+// En-tête avec accents : découpé en morceaux courts, sans couper un caractère
+function emlEntete(t) {
+  var enc = new TextEncoder(), morceaux = [], cur = '';
+  Array.from(String(t || '').replace(/[\r\n]+/g, ' ')).forEach(function(c) {
+    if (cur && enc.encode(cur + c).length > 42) { morceaux.push(cur); cur = ''; }
+    cur += c;
+  });
+  if (cur) morceaux.push(cur);
+  return morceaux.map(function(m) { return '=?UTF-8?B?' + emlBase64(enc.encode(m)) + '?='; }).join('\r\n ');
+}
+function emlAdresses(emails) {
+  var vus = {}, l = [];
+  (emails || []).forEach(function(e) {
+    String(e || '').split(/[\s;,<>]+/).forEach(function(a) {
+      if (/^[^@"()]+@[^@"()]+\.[^@"()]+$/.test(a) && !vus[a.toLowerCase()]) { vus[a.toLowerCase()] = true; l.push(a); }
+    });
+  });
+  return l;
+}
+// fichiers : [{ nom, type, b64 }]
+function construireEml(emails, sujet, texte, fichiers) {
+  var limite = 'focus-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  var html = escHtml(String(texte || '')).replace(/https?:\/\/[^\s<]+/g, function(u) { return '<a href="' + u + '">' + u + '</a>'; })
+    .replace(/\r?\n/g, '<br>\r\n');
+  html = '<html><body style="font-family:Calibri,Arial,sans-serif;font-size:11pt">' + html + '</body></html>';
+  var bcc = emlAdresses(emails);
+  var l = ['X-Unsent: 1', 'Message-ID: <' + limite + '@focus.local>', 'Subject: ' + emlEntete(sujet)];
+  if (bcc.length) l.push('Bcc: ' + bcc.join(',\r\n '));
+  l.push('MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="' + limite + '"', '',
+    '--' + limite, 'Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
+    emlLignes(emlBase64(new TextEncoder().encode(html))));
+  (fichiers || []).forEach(function(f) {
+    var etendu = encodeURIComponent(f.nom).replace(/['()*]/g, function(c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); });
+    l.push('--' + limite,
+      'Content-Type: ' + (f.type || 'application/octet-stream') + ';\r\n name="' + emlEntete(f.nom) + '"',
+      'Content-Disposition: attachment;\r\n filename*=UTF-8\'\'' + etendu,
+      'Content-Transfer-Encoding: base64', '', emlLignes(f.b64));
+  });
+  l.push('--' + limite + '--', '');
+  return l.join('\r\n');
+}
+function telechargerBrouillon(emails, sujet, texte, fichiers) {
+  var nom = ('Mail - ' + sujet).replace(/[\\\/:*?"<>|\r\n]+/g, ' ').slice(0, 80).trim() + '.eml';
+  telechargerBlob(new Blob([construireEml(emails, sujet, texte, fichiers)], { type: 'message/rfc822' }), nom);
+  var etat = document.getElementById('mailcci-etat') || document.getElementById('mailpj-etat');
+  if (etat) etat.textContent = '✅ Brouillon téléchargé : ouvrez le fichier (Téléchargements), vérifiez, puis Envoyer.';
+}
+function mailBrouillonTexte() {
+  var m = window._mailEml; if (!m) return;
+  telechargerBrouillon(m.emails, decodeURIComponent(m.sujetEnc), decodeURIComponent(m.corpsEnc), []);
+}
+function mailSansBrouillon() {
+  var m = window._mailEml; if (!m) return;
+  window._mailEml = null;
+  fermerModalParam();
+  ouvrirMailCci(m.emails, m.sujetEnc, m.corpsEnc, 0, true);
+}
+function mailPjBrouillon() {
+  var P0 = _mailPj; if (!P0 || !P0.fichiers) { showToast('⏳ Fichiers en préparation'); return; }
+  Promise.all(P0.fichiers.map(function(f) {
+    return f.blob.arrayBuffer().then(function(buf) {
+      return { nom: f.nom, type: f.blob.type || 'application/pdf', b64: emlBase64(new Uint8Array(buf)) };
+    });
+  })).then(function(l) {
+    telechargerBrouillon(P0.o.emails, P0.o.sujet, P0.o.texte, l);
+  }).catch(function(err) { showToast('⚠️ Brouillon impossible : ' + err.message); });
+}
+
 function mailAvecFichiers(o) {
   o.emails = o.emails || [];
   _mailPj = { o: o, fichiers: null };
   var share = commPartageFichiersPossible();
+  var brouillon = mailBrouillonPossible();
   ouvrirModalParam('<div style="font-size:15px;font-weight:700;margin-bottom:6px">' + escHtml(o.sujet) + '</div>' +
     '<div style="font-size:12px;color:var(--dark-gray);margin-bottom:12px">' + o.fichiers.length + ' pièce(s) jointe(s)' +
-      (o.emails.length ? ' · ' + o.emails.length + ' destinataire(s) — les adresses seront copiées : collez-les en CCI' : '') + '</div>' +
-    (share ? '<button class="btn btn-primary mb-8 mailpj-btn" onclick="mailPjPartager()" disabled>📎 Mail avec les fichiers joints</button>' : '') +
-    '<button class="btn ' + (share ? 'btn-secondary' : 'btn-primary') + ' mb-8 mailpj-btn" onclick="mailPjTelecharger()" disabled>⬇️ Télécharger les fichiers et ouvrir le mail</button>' +
+      (o.emails.length ? ' · ' + o.emails.length + ' destinataire(s)' + (brouillon ? ' en Cci' : ' — les adresses seront copiées : collez-les en CCI') : '') + '</div>' +
+    (brouillon ? '<button class="btn btn-primary mb-8 mailpj-btn" onclick="mailPjBrouillon()" disabled>📧 Télécharger le brouillon (fichiers joints)</button>' : '') +
+    (share ? '<button class="btn ' + (brouillon ? 'btn-secondary' : 'btn-primary') + ' mb-8 mailpj-btn" onclick="mailPjPartager()" disabled>📎 Mail avec les fichiers joints</button>' : '') +
+    '<button class="btn ' + (share || brouillon ? 'btn-secondary' : 'btn-primary') + ' mb-8 mailpj-btn" onclick="mailPjTelecharger()" disabled>⬇️ Télécharger les fichiers et ouvrir le mail</button>' +
     '<div id="mailpj-etat" style="font-size:12px;color:var(--dark-gray);line-height:1.5;margin:-2px 0 12px">⏳ Préparation des fichiers…</div>' +
     '<button class="btn btn-secondary" onclick="_mailPj=null;fermerModalParam()">Annuler</button>');
   var etat = function(t) { var e = document.getElementById('mailpj-etat'); if (e) e.textContent = t; };
@@ -16561,7 +16676,7 @@ function mailPjTelecharger() {
   var to = encodeURIComponent(o.emails.join(',')), sujet = encodeURIComponent(o.sujet),
       corps = encodeURIComponent(o.texte + '\n\n(' + P0.fichiers.length + ' pièce(s) jointe(s))');
   fermerModalParam(); _mailPj = null;
-  ouvrirMailCci(o.emails, sujet, corps, 800);   // v19.28 : CCI
+  ouvrirMailCci(o.emails, sujet, corps, 800, true);   // v19.28 : CCI
   setTimeout(function() { showToast('📎 Glissez les fichiers téléchargés dans le mail'); }, 2600);
 }
 
@@ -16812,6 +16927,514 @@ new MutationObserver(function(muts) {
   });
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
+</script>
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.35 beta) ═══════ -->
+<script>
+(function() {
+  // Écran créé ici : rien d'autre à ajouter dans le HTML
+  var ecran = document.createElement('div');
+  ecran.className = 'screen';
+  ecran.id = 'screen-veille';
+  ecran.innerHTML = '<div class="topbar"><button class="topbar-back" aria-label="Retour" onclick="goTo(\'screen-home\')">←</button>' +
+    '<span class="topbar-title">Veille concurrentielle</span>' +
+    '<button class="btn-icon" aria-label="Actualiser" title="Actualiser" onclick="veilleCharger(true)" style="font-size:17px;margin-left:auto">&#128260;</button></div>' +
+    '<div class="content" id="veille-zone"></div>';
+  document.body.appendChild(ecran);
+
+  // Module (désactivable par client), accès (réglable par rôle), tuile d'accueil
+  MODULES.push({ k: 'veille', lbl: 'Veille concurrentielle', ic: '🔎', acces: ['veille'] });
+  var iSync = ACCES.map(function(x) { return x.k; }).indexOf('sync');
+  ACCES.splice(iSync > -1 ? iSync : ACCES.length, 0, { k: 'veille', lbl: 'Veille concurrentielle', g: 'Terrain' });
+  ACCES_TOUS.push('veille');
+  // Réglage par client : relevé de la guelte activé (oui) ou non
+  PARAM_DEFAUTS.veilleGuelte = 'oui';
+  PARAM_DEFS.push({ k: 'veilleGuelte', lbl: 'Relever la guelte', g: 'Veille', aide: 'oui ou non. Non = le champ guelte disparaît de la saisie et des courbes' });
+  PARAM_ECRANS.Veille = 'Veille concurrentielle';
+  TUILES.splice(TUILES.length - 1, 0, { k: 'veille', ic: '&#128269;', lbl: 'Veille concurrentielle', go: "goTo('screen-veille')", c: ['#5B6CC2', '#36428A'] });
+
+  // Onglet « Veille » dans le tableau de bord manager
+  var tabs = document.getElementById('cc-tabs');
+  var dashContent = document.querySelector('#screen-mgr-dashboard > .content');
+  if (tabs && dashContent) {
+    var b = document.createElement('button');
+    b.setAttribute('data-tab', 'veille');
+    b.textContent = '🔎 Veille';
+    b.onclick = function() { ccOnglet('veille'); veilleRenderDashMgr(); };
+    var avant = tabs.querySelector('button[data-tab="details"]');
+    tabs.insertBefore(b, avant);
+    var pane = document.createElement('div');
+    pane.className = 'cc-pane';
+    pane.setAttribute('data-pane', 'veille');
+    pane.style.display = 'none';
+    pane.innerHTML = '<div id="veille-dash-mgr"></div>';
+    dashContent.appendChild(pane);
+  }
+
+  var _ose = onScreenEnter;
+  onScreenEnter = function(id) {
+    _ose(id);
+    if (id === 'screen-veille') renderVeille();
+    if (id === 'screen-mgr-dashboard' || id === 'screen-cds-dashboard') veilleCharger(false);
+  };
+  var _rmd = renderMgrDashboard;
+  renderMgrDashboard = function() {
+    var r = _rmd.apply(this, arguments);
+    try { veilleRenderDashMgr(); } catch (e) {}
+    return r;
+  };
+  var _rcd = renderCDSDashboard;
+  renderCDSDashboard = function() {
+    var r = _rcd.apply(this, arguments);
+    try { veilleRenderDashCDS(); } catch (e) {}
+    return r;
+  };
+  window.addEventListener('online', function() { try { veilleEnvoyerAttente(); } catch (e) {} });
+})();
+
+// ── Données locales ─────────────────────────────────────────────────
+// Cache des relevés (lecture serveur) + relevés en attente d'envoi (hors ligne)
+var VEILLE_CLE = PFX + 'veille';
+var VEILLE_ATTENTE = PFX + 'veille_attente';
+var _veille = { produit: '', enCours: false, serveurKo: false };
+
+function veilleLocal(cle, val) {
+  try {
+    if (val === undefined) return JSON.parse(localStorage.getItem(cle) || 'null');
+    localStorage.setItem(cle, JSON.stringify(val));
+  } catch (e) { return null; }
+}
+function veilleCache() { var c = veilleLocal(VEILLE_CLE); return (c && Array.isArray(c.releves)) ? c : { releves: [], maj: 0 }; }
+function veilleAttente() { var a = veilleLocal(VEILLE_ATTENTE); return Array.isArray(a) ? a : []; }
+function veilleTous() {
+  var vus = {}, out = [];
+  veilleCache().releves.concat(veilleAttente().map(function(r) { var c = Object.assign({}, r); c.attente = true; return c; }))
+    .forEach(function(r) { if (r && r.id && !vus[r.id]) { vus[r.id] = 1; out.push(r); } });
+  return out.sort(function(a, b) { return String(a.date).localeCompare(String(b.date)); });
+}
+function veilleNorm(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function veilleNombre(v) {
+  if (v === null || v === undefined) return null;
+  var s = String(v).replace(/\s/g, '').replace('€', '').replace(',', '.');
+  if (s === '') return null;
+  var n = Number(s);
+  return isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+}
+function veilleEuro(n) {
+  if (n === null || n === undefined || n === '' || isNaN(n)) return '—';
+  return Number(n).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+}
+function veilleDateCourte(d) {
+  var x = new Date(d);
+  return isNaN(x) ? '' : x.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+function veilleGuelteActive() { return enBool(P('veilleGuelte'), true); }
+// Manager : active / désactive le relevé de guelte pour tout le monde (paramètre du client, synchronisé)
+function veilleReglerGuelte(on) {
+  if (!hasRole('manager')) return;
+  var p = Object.assign({}, db.parametres || {});
+  var defaut = enBool((APP.parametres && APP.parametres.veilleGuelte) || PARAM_DEFAUTS.veilleGuelte, true);
+  if (on === defaut) delete p.veilleGuelte; else p.veilleGuelte = on ? 'oui' : 'non';
+  db.parametres = p;
+  saveDB();
+  renderVeille();
+  envoyerParametres().then(function(ok) { showToast(ok ? (on ? '✅ Relevé de guelte activé' : '✅ Relevé de guelte désactivé') : '⏳ Réglage gardé sur ce téléphone, envoi à réessayer'); });
+}
+function veillePeutSupprimer(r) {
+  return !!currentAccount && (String(r.compteId) === String(currentAccount.id) || hasRole('manager') || hasRole('admin'));
+}
+
+// ── Échanges avec le serveur ───────────────────────────────────────
+function veilleCharger(force, apres) {
+  if (_veille.enCours) return;
+  var c = veilleCache();
+  if (!force && c.maj && Date.now() - c.maj < 5 * 60000) { veilleRafraichir(); if (apres) apres(); return; }
+  if (!navigator.onLine || typeof sessionToken !== 'function' || !sessionToken()) { veilleRafraichir(); return; }
+  _veille.enCours = true;
+  veilleEnvoyerAttente().then(function() {
+    return apiPostJSON({ action: 'veilleLire' });
+  }).then(function(res) {
+    _veille.enCours = false;
+    if (res && res.status === 'ok' && Array.isArray(res.releves)) {
+      _veille.serveurKo = false;
+      veilleLocal(VEILLE_CLE, { releves: res.releves, maj: Date.now() });
+    } else {
+      _veille.serveurKo = true;
+      if (force) showToast('⚠️ ' + ((res && res.message) || 'Veille indisponible pour le moment'));
+    }
+    veilleRafraichir();
+    if (apres) apres();
+  }).catch(function() {
+    _veille.enCours = false;
+    if (force) showToast('📵 Pas de connexion : affichage des derniers relevés connus');
+    veilleRafraichir();
+  });
+}
+
+function veilleEnvoyerAttente() {
+  var att = veilleAttente();
+  if (!att.length || !navigator.onLine) return Promise.resolve();
+  var restants = att.slice();
+  return att.reduce(function(p, r) {
+    return p.then(function() {
+      return apiPostJSON({ action: 'veilleAjouter', releve: r }).then(function(res) {
+        if (res && res.status === 'ok') {
+          restants = restants.filter(function(x) { return x.id !== r.id; });
+          var c = veilleCache();
+          if (!c.releves.some(function(x) { return x.id === r.id; })) c.releves.push(res.releve || r);
+          veilleLocal(VEILLE_CLE, c);
+        }
+      }).catch(function() {});
+    });
+  }, Promise.resolve()).then(function() { veilleLocal(VEILLE_ATTENTE, restants); });
+}
+
+function veilleRafraichir() {
+  var a = document.querySelector('.screen.active');
+  if (!a) return;
+  if (a.id === 'screen-veille') veilleRenderEvol();
+  if (a.id === 'screen-mgr-dashboard') veilleRenderDashMgr();
+  if (a.id === 'screen-cds-dashboard') veilleRenderDashCDS();
+}
+
+// ── Écran de saisie + évolution ─────────────────────────────────────
+function renderVeille() {
+  var z = document.getElementById('veille-zone');
+  if (!z || !currentAccount) return;
+  var tous = veilleTous();
+  var produits = veilleProduits(tous);
+  var marques = {}; tous.forEach(function(r) { if (r.marque) marques[r.marque] = 1; });
+
+  // Enseignes / magasins du périmètre (mêmes règles que le report d'anomalie)
+  var secteur = currentAccount.sector || '';
+  var actifs = getPDVList().filter(function(p) { return (p.statut || 'actif') === 'actif'; });
+  var scoped = secteur ? actifs.filter(function(p) { return p.secteur === secteur; }) : actifs;
+  if (!scoped.length) scoped = actifs;
+  var enseignes = Array.from(new Set(scoped.map(function(p) { return p.enseigne; }))).filter(Boolean).sort();
+
+  var brouillon = veilleLocal(PFX + 'veille_brouillon') || {};
+  var h = '';
+  h += '<div id="veille-avert" style="display:none;background:rgba(231,163,60,0.12);border-radius:8px;padding:10px 12px;font-size:12px;margin-bottom:12px">⚠️ Le serveur ne répond pas encore à la veille : vos relevés sont gardés sur ce téléphone et partiront dès que possible.</div>';
+  var gOn = veilleGuelteActive();
+  if (hasRole('manager')) h += '<label style="display:flex;align-items:center;gap:10px;background:var(--white);border-radius:10px;padding:10px 12px;margin-bottom:12px;box-shadow:var(--shadow);font-size:13px;cursor:pointer">' +
+    '<input type="checkbox" ' + (gOn ? 'checked' : '') + ' onchange="veilleReglerGuelte(this.checked)" style="width:20px;height:20px;flex-shrink:0">' +
+    '<span style="flex:1"><b>Relever la guelte</b><br><span style="font-size:11.5px;color:var(--dark-gray)">Réglage manager, pour tous les utilisateurs</span></span></label>';
+  h += '<div class="rapport-fill-section">' +
+    '<div class="rapport-fill-label">Nouveau relevé</div>' +
+    '<div class="form-group mb-12"><label class="form-label">Produit concurrent *</label>' +
+      '<input class="form-input" id="veille-produit" list="veille-dl-produits" autocomplete="off" placeholder="Ex. Epson EcoTank ET-2850" value="' + eh(brouillon.produit) + '"></div>' +
+    '<datalist id="veille-dl-produits">' + produits.map(function(p) { return '<option value="' + eh(p.nom) + '">'; }).join('') + '</datalist>' +
+    '<div class="form-group mb-12"><label class="form-label">Marque</label>' +
+      '<input class="form-input" id="veille-marque" list="veille-dl-marques" autocomplete="off" placeholder="Ex. Epson, HP, Brother…" value="' + eh(brouillon.marque) + '"></div>' +
+    '<datalist id="veille-dl-marques">' + Object.keys(marques).sort().map(function(m) { return '<option value="' + eh(m) + '">'; }).join('') + '</datalist>' +
+    '<div style="display:flex;gap:8px">' +
+      '<div class="form-group mb-12" style="flex:1"><label class="form-label">Prix de vente (€) *</label>' +
+        '<input class="form-input" id="veille-prix" type="text" inputmode="decimal" placeholder="199,99" value="' + eh(brouillon.prix) + '"></div>' +
+      (gOn ? '<div class="form-group mb-12" style="flex:1"><label class="form-label">Guelte (€)</label>' +
+        '<input class="form-input" id="veille-guelte" type="text" inputmode="decimal" placeholder="si il y en a une" value="' + eh(brouillon.guelte) + '"></div>' : '') +
+    '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<div class="form-group mb-12" style="flex:1;min-width:130px"><label class="form-label">Enseigne</label>' +
+        '<select class="form-select" id="veille-enseigne" onchange="veilleMagasins()"><option value="">— Toutes —</option>' +
+        enseignes.map(function(e) { return '<option value="' + eh(e) + '"' + (brouillon.enseigne === e ? ' selected' : '') + '>' + eh(e) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="form-group mb-12" style="flex:1;min-width:130px"><label class="form-label">Magasin</label>' +
+        '<select class="form-select" id="veille-magasin"><option value="">— Non précisé —</option></select></div>' +
+    '</div>' +
+    '<div class="form-group mb-12"><label class="form-label">Commentaire</label>' +
+      '<input class="form-input" id="veille-commentaire" autocomplete="off" placeholder="Ex. promo jusqu’au 31/12, ODR 30 €…" value="' + eh(brouillon.commentaire) + '"></div>' +
+    '<button class="btn btn-primary" onclick="veilleEnregistrer(this)">💾 Enregistrer le relevé</button>' +
+  '</div>';
+
+  h += '<div id="veille-evol"></div>';
+  z.innerHTML = h;
+  veilleMagasins(brouillon.magasin);
+  veilleRenderEvol();
+  veilleCharger(false);
+  ['veille-produit', 'veille-marque', 'veille-prix', 'veille-guelte', 'veille-commentaire', 'veille-enseigne', 'veille-magasin'].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', veilleGarderBrouillon);
+  });
+  var pr = document.getElementById('veille-produit');
+  if (pr) pr.addEventListener('change', veilleProposerMarque);
+}
+
+// Partie basse de l'écran (redessinée seule : la saisie en cours n'est jamais effacée)
+function veilleRenderEvol() {
+  var z = document.getElementById('veille-evol');
+  if (!z) return;
+  var tous = veilleTous(), produits = veilleProduits(tous), h = '';
+  var dl = document.getElementById('veille-dl-produits');
+  if (dl) dl.innerHTML = produits.map(function(p) { return '<option value="' + eh(p.nom) + '">'; }).join('');
+  var av = document.getElementById('veille-avert');
+  if (av) av.style.display = _veille.serveurKo ? '' : 'none';
+  if (produits.length) {
+    if (!_veille.produit || !produits.some(function(p) { return p.cle === _veille.produit; })) _veille.produit = produits[0].cle;
+    h += '<div class="cc-card" style="margin-top:14px" id="veille-evol-carte"><div class="cc-title">Évolution</div>' +
+      '<select class="form-select" id="veille-choix" onchange="_veille.produit=this.value;veilleRenderEvol()" style="margin-bottom:12px">' +
+      produits.map(function(p) { return '<option value="' + eh(p.cle) + '"' + (p.cle === _veille.produit ? ' selected' : '') + '>' + eh(p.nom) + (p.marque ? ' (' + eh(p.marque) + ')' : '') + ' — ' + p.releves.length + ' relevé(s)</option>'; }).join('') +
+      '</select>' + veilleDetailProduit(produits.filter(function(p) { return p.cle === _veille.produit; })[0]) + '</div>';
+    h += '<div class="cc-card"><div class="cc-title">Tous les produits suivis</div>' + veilleTableau(produits, true) + '</div>';
+  } else {
+    h += '<div class="cc-card" style="margin-top:14px"><div class="cc-vide">Aucun relevé pour l’instant. Le premier relevé saisi apparaîtra ici, avec son évolution dans le tableau de bord.</div></div>';
+  }
+  z.innerHTML = h;
+}
+
+function veilleMagasins(choix) {
+  var ens = (document.getElementById('veille-enseigne') || {}).value || '';
+  var mag = document.getElementById('veille-magasin');
+  if (!mag) return;
+  if (!ens) { mag.innerHTML = '<option value="">— Non précisé —</option>'; return; }
+  var secteur = (currentAccount && currentAccount.sector) || '';
+  var pdvs = getPDVList().filter(function(p) {
+    return (p.statut || 'actif') === 'actif' && p.enseigne === ens && (!secteur || !p.secteur || p.secteur === secteur);
+  }).sort(function(a, b) { return String(a.name).localeCompare(String(b.name)); });
+  mag.innerHTML = '<option value="">— Non précisé —</option>' +
+    pdvs.map(function(p) { return '<option value="' + eh(p.name) + '"' + (choix === p.name ? ' selected' : '') + '>' + eh(p.name) + '</option>'; }).join('');
+}
+
+function veilleGarderBrouillon() {
+  var v = function(id) { return ((document.getElementById(id) || {}).value || ''); };
+  veilleLocal(PFX + 'veille_brouillon', { produit: v('veille-produit'), marque: v('veille-marque'), prix: v('veille-prix'), guelte: v('veille-guelte'),
+    enseigne: v('veille-enseigne'), magasin: v('veille-magasin'), commentaire: v('veille-commentaire') });
+}
+
+// Produit déjà connu : on reprend sa marque
+function veilleProposerMarque() {
+  var p = document.getElementById('veille-produit'), m = document.getElementById('veille-marque');
+  if (!p || !m || m.value) return;
+  var cle = veilleNorm(p.value);
+  var connu = veilleTous().filter(function(r) { return veilleNorm(r.produit) === cle && r.marque; }).pop();
+  if (connu) { m.value = connu.marque; veilleGarderBrouillon(); }
+}
+
+function veilleEnregistrer(btn) {
+  var v = function(id) { return String((document.getElementById(id) || {}).value || '').trim(); };
+  var produit = v('veille-produit'), prix = veilleNombre(v('veille-prix')), guelte = veilleGuelteActive() ? veilleNombre(v('veille-guelte')) : null;
+  if (!produit) { showToast('Indiquez le nom du produit'); return; }
+  if (prix === null || isNaN(prix) || prix <= 0) { showToast('Indiquez un prix valide (ex. 199,99)'); return; }
+  if (isNaN(guelte) || (guelte !== null && guelte < 0)) { showToast('Guelte : indiquez un montant (ex. 15) ou laissez vide'); return; }
+  // Même orthographe que les relevés précédents du même produit
+  var deja = veilleTous().filter(function(r) { return veilleNorm(r.produit) === veilleNorm(produit); })[0];
+  var r = {
+    id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    date: new Date().toISOString(),
+    compteId: currentAccount.id, auteur: currentAccount.name || '', secteur: currentAccount.sector || '',
+    produit: deja ? deja.produit : produit, marque: v('veille-marque'),
+    enseigne: v('veille-enseigne'), magasin: v('veille-magasin'),
+    prix: prix, guelte: guelte === null ? '' : guelte, commentaire: v('veille-commentaire')
+  };
+  var att = veilleAttente(); att.push(r); veilleLocal(VEILLE_ATTENTE, att);
+  try { localStorage.removeItem(PFX + 'veille_brouillon'); } catch (e) {}
+  _veille.produit = veilleNorm(r.produit);
+  ['veille-produit', 'veille-marque', 'veille-prix', 'veille-guelte', 'veille-commentaire'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
+  veilleRenderEvol();
+  if (!navigator.onLine) { showToast('📵 Relevé gardé sur le téléphone : il partira au retour du réseau'); return; }
+  veilleEnvoyerAttente().then(function() {
+    var reste = veilleAttente().some(function(x) { return x.id === r.id; });
+    showToast(reste ? '⏳ Relevé gardé sur le téléphone : envoi à réessayer plus tard' : '✅ Relevé enregistré');
+    if (reste) _veille.serveurKo = true;
+    veilleRafraichir();
+  });
+}
+
+function veilleSupprimer(id) {
+  if (!demander('veilleSupprimer' + id, 'Supprimer ce relevé ?', veilleSupprimer, this, arguments)) return;
+  var att = veilleAttente();
+  if (att.some(function(x) { return x.id === id; })) {
+    veilleLocal(VEILLE_ATTENTE, att.filter(function(x) { return x.id !== id; }));
+    veilleRafraichir(); return;
+  }
+  apiPostJSON({ action: 'veilleSupprimer', id: id }).then(function(res) {
+    if (res && res.status === 'ok') {
+      var c = veilleCache(); c.releves = c.releves.filter(function(x) { return x.id !== id; }); veilleLocal(VEILLE_CLE, c);
+      showToast('🗑️ Relevé supprimé'); veilleRafraichir();
+    } else showToast('⚠️ ' + ((res && res.message) || 'Suppression impossible'));
+  }).catch(function() { showToast('📵 Connexion nécessaire pour supprimer'); });
+}
+
+// ── Calculs ────────────────────────────────────────────────────────
+// Regroupe les relevés par produit (nom normalisé), du plus récent au plus ancien suivi
+function veilleProduits(releves, filtre) {
+  var g = {};
+  releves.forEach(function(r) {
+    if (filtre && !filtre(r)) return;
+    var cle = veilleNorm(r.produit);
+    if (!cle) return;
+    var p = g[cle] = g[cle] || { cle: cle, nom: r.produit, marque: '', releves: [] };
+    if (r.marque) p.marque = r.marque;
+    p.releves.push(r);
+  });
+  return Object.keys(g).map(function(k) {
+    var p = g[k];
+    p.releves.sort(function(a, b) { return String(a.date).localeCompare(String(b.date)); });
+    p.dernier = p.releves[p.releves.length - 1];
+    p.jours = veilleParJour(p.releves);
+    var j = p.jours, n = j.length;
+    p.prix = n ? j[n - 1].prix : null;
+    p.prixAvant = n > 1 ? j[n - 2].prix : null;
+    p.prixPremier = n ? j[0].prix : null;
+    p.guelte = n ? j[n - 1].guelte : null;
+    p.guelteAvant = n > 1 ? j[n - 2].guelte : null;
+    return p;
+  }).sort(function(a, b) { return String(b.dernier.date).localeCompare(String(a.dernier.date)); });
+}
+// Moyenne par jour (plusieurs magasins le même jour = un point)
+function veilleParJour(releves) {
+  var j = {}, ordre = [], gOn = veilleGuelteActive();
+  releves.forEach(function(r) {
+    var d = String(r.date).slice(0, 10);
+    if (!j[d]) { j[d] = { d: d, p: [], g: [] }; ordre.push(d); }
+    var px = Number(r.prix); if (isFinite(px) && px > 0) j[d].p.push(px);
+    if (gOn && r.guelte !== '' && r.guelte !== null && r.guelte !== undefined && isFinite(Number(r.guelte))) j[d].g.push(Number(r.guelte));
+  });
+  var moy = function(t) { return t.length ? Math.round(t.reduce(function(a, b) { return a + b; }, 0) / t.length * 100) / 100 : null; };
+  return ordre.sort().map(function(d) { return { d: d, prix: moy(j[d].p), guelte: moy(j[d].g), n: j[d].p.length }; })
+    .filter(function(x) { return x.prix !== null; });
+}
+// Prix concurrent en hausse = plutôt bon pour nous (vert) ; guelte concurrente en hausse = vigilance (rouge)
+function veilleEcart(maint, avant, guelte) {
+  if (maint === null || avant === null || maint === avant) return '';
+  var diff = maint - avant, pct = avant ? Math.round(diff / avant * 1000) / 10 : 0;
+  var bon = guelte ? diff < 0 : diff > 0;
+  return '<span style="color:' + (bon ? 'var(--success)' : 'var(--brand)') + ';font-weight:700;white-space:nowrap">' + (diff > 0 ? '▲ +' : '▼ −') +
+    veilleEuro(Math.abs(diff)) + (pct ? ' (' + (pct > 0 ? '+' : '') + String(pct).replace('.', ',') + ' %)' : '') + '</span>';
+}
+
+// ── Graphiques ─────────────────────────────────────────────────────
+function veilleSpark(jours) {
+  if (jours.length < 2) return '';
+  var W = 90, H = 26, vals = jours.map(function(j) { return j.prix; });
+  var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals), et = (mx - mn) || 1;
+  var pts = vals.map(function(v, i) { return (i / (vals.length - 1) * (W - 4) + 2).toFixed(1) + ',' + (H - 3 - (v - mn) / et * (H - 6)).toFixed(1); });
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:' + W + 'px;height:' + H + 'px;display:block"><polyline points="' + pts.join(' ') +
+    '" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+}
+
+function veilleCourbe(jours) {
+  if (!jours.length) return '<div class="cc-vide">Pas encore de prix</div>';
+  var W = 420, H = 220, pl = 46, pr = 14, pt = 14, pb = 30;
+  var vals = [];
+  jours.forEach(function(j) { vals.push(j.prix); if (j.guelte !== null) vals.push(j.guelte); });
+  var avecG = jours.some(function(j) { return j.guelte !== null; });
+  var mx = Math.max.apply(null, vals), mn = Math.min.apply(null, vals);
+  // Avec guelte : échelle depuis 0 ; prix seul : échelle resserrée pour voir les variations
+  if (avecG) { mn = 0; mx = mx * 1.08 || 1; }
+  else { var marge = Math.max((mx - mn) * 0.25, mx * 0.03, 1); mn = Math.max(0, Math.floor(mn - marge)); mx = Math.ceil(mx + marge); }
+  var t0 = new Date(jours[0].d).getTime(), t1 = new Date(jours[jours.length - 1].d).getTime(), dt = (t1 - t0) || 1;
+  var x = function(d) { return jours.length === 1 ? (pl + (W - pl - pr) / 2) : pl + (new Date(d).getTime() - t0) / dt * (W - pl - pr); };
+  var y = function(v) { return pt + (H - pt - pb) * (1 - (v - mn) / (mx - mn || 1)); };
+  var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block;font-family:Montserrat,sans-serif">';
+  for (var g = 0; g <= 4; g++) {
+    var v = mn + (mx - mn) * g / 4, yy = y(v);
+    s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--beige)" stroke-width="1"/>' +
+      '<text x="' + (pl - 6) + '" y="' + (yy + 3) + '" font-size="10" fill="var(--dark-gray)" text-anchor="end">' + Math.round(v) + ' €</text>';
+  }
+  // Dates : première, dernière et quelques intermédiaires
+  var pas = Math.max(1, Math.ceil(jours.length / 5));
+  jours.forEach(function(j, i) {
+    if (i % pas && i !== jours.length - 1) return;
+    s += '<text x="' + x(j.d) + '" y="' + (H - pb + 16) + '" font-size="10" fill="var(--dark-gray)" text-anchor="middle">' + veilleDateCourte(j.d).slice(0, 5) + '</text>';
+  });
+  var ligne = function(cle, col, dash) {
+    var pts = jours.filter(function(j) { return j[cle] !== null; });
+    var out = '';
+    if (pts.length > 1) out += '<polyline points="' + pts.map(function(j) { return x(j.d) + ',' + y(j[cle]); }).join(' ') + '" fill="none" stroke="' + col + '" stroke-width="2.5" stroke-linejoin="round"' + (dash ? ' stroke-dasharray="5 4"' : '') + '/>';
+    pts.forEach(function(j) {
+      out += '<circle cx="' + x(j.d) + '" cy="' + y(j[cle]) + '" r="3.5" fill="#fff" stroke="' + col + '" stroke-width="2"><title>' +
+        veilleDateCourte(j.d) + ' : ' + veilleEuro(j[cle]) + (cle === 'prix' && j.n > 1 ? ' (moyenne de ' + j.n + ' relevés)' : '') + '</title></circle>';
+    });
+    return out;
+  };
+  s += ligne('prix', 'var(--brand)') + ligne('guelte', 'var(--success)', true) + '</svg>';
+  s += '<div class="cc-legende"><span><i style="background:var(--brand)"></i>Prix de vente</span>' +
+    (jours.some(function(j) { return j.guelte !== null; }) ? '<span><i style="background:var(--success);height:3px"></i>Guelte</span>' : '') + '</div>';
+  return s;
+}
+
+// ── Blocs d'affichage ───────────────────────────────────────────────
+function veilleDetailProduit(p) {
+  if (!p) return '';
+  var h = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+    '<div class="stat-card" style="flex:1;min-width:110px"><div class="stat-value" style="font-size:20px">' + veilleEuro(p.prix) + '</div><div class="stat-label">Dernier prix ' + veilleEcart(p.prix, p.prixAvant) + '</div></div>' +
+    (veilleGuelteActive() ? '<div class="stat-card" style="flex:1;min-width:110px"><div class="stat-value" style="font-size:20px">' + veilleEuro(p.guelte) + '</div><div class="stat-label">Dernière guelte ' + veilleEcart(p.guelte, p.guelteAvant, true) + '</div></div>' : '') +
+    '<div class="stat-card" style="flex:1;min-width:110px"><div class="stat-value" style="font-size:20px">' + veilleEuro(p.prixPremier) + '</div><div class="stat-label">1er prix relevé ' + veilleEcart(p.prix, p.prixPremier) + '</div></div>' +
+    '</div>';
+  h += veilleCourbe(p.jours);
+  h += '<div style="margin-top:12px">' + p.releves.slice().reverse().map(function(r) {
+    var ou = [r.enseigne, r.magasin].filter(Boolean).join(' · ');
+    return '<div style="display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--beige);font-size:13px">' +
+      '<div style="flex:1;min-width:0"><div><b>' + veilleEuro(r.prix) + '</b>' + (veilleGuelteActive() && r.guelte !== '' && r.guelte !== null && r.guelte !== undefined ? ' · guelte ' + veilleEuro(r.guelte) : '') +
+        (r.attente ? ' <span style="font-size:11px;color:var(--warning)">⏳ en attente d’envoi</span>' : '') + '</div>' +
+      '<div style="font-size:11.5px;color:var(--dark-gray)">' + veilleDateCourte(r.date) + (ou ? ' · ' + eh(ou) : '') + (r.auteur ? ' · ' + eh(r.auteur) : '') + '</div>' +
+      (r.commentaire ? '<div style="font-size:12px;margin-top:2px">' + eh(r.commentaire) + '</div>' : '') + '</div>' +
+      (veillePeutSupprimer(r) ? '<button class="btn-icon" title="Supprimer" onclick="veilleSupprimer(' + jsq(r.id) + ')" style="font-size:15px">🗑️</button>' : '') +
+      '</div>';
+  }).join('') + '</div>';
+  return h;
+}
+
+// Tableau récapitulatif : un produit par ligne, touchez pour voir son évolution
+function veilleTableau(produits, ici) {
+  if (!produits.length) return '<div class="cc-vide">Aucun relevé</div>';
+  return produits.map(function(p) {
+    var clic = ici ? '_veille.produit=' + jsq(p.cle) + ';veilleRenderEvol();document.getElementById(\'veille-evol-carte\').scrollIntoView({behavior:\'smooth\'})'
+                   : 'veilleOuvrir(' + jsq(p.cle) + ')';
+    return '<div onclick="' + clic + '" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--beige);cursor:pointer">' +
+      '<div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + eh(p.nom) + '</div>' +
+        '<div style="font-size:11.5px;color:var(--dark-gray)">' + (p.marque ? eh(p.marque) + ' · ' : '') + p.releves.length + ' relevé(s) · ' + veilleDateCourte(p.dernier.date) + '</div></div>' +
+      '<div>' + veilleSpark(p.jours) + '</div>' +
+      '<div style="text-align:right;min-width:92px"><div style="font-weight:800;font-size:14px">' + veilleEuro(p.prix) + '</div>' +
+        '<div style="font-size:11px">' + (veilleEcart(p.prix, p.prixAvant) || '<span style="color:var(--dark-gray)">stable</span>') + '</div>' +
+        (p.guelte !== null ? '<div style="font-size:11px;color:var(--dark-gray)">guelte ' + veilleEuro(p.guelte) + '</div>' : '') + '</div>' +
+      '</div>';
+  }).join('');
+}
+
+function veilleOuvrir(cle) { _veille.produit = cle; goTo('screen-veille'); }
+
+// Bloc « tableau de bord » : chiffres clés + dernières variations + tableau
+function veilleBlocDash(produits, titre) {
+  var nbRel = produits.reduce(function(a, p) { return a + p.releves.length; }, 0);
+  var depuis30 = Date.now() - 30 * 86400000;
+  var recents = produits.reduce(function(a, p) { return a + p.releves.filter(function(r) { return new Date(r.date).getTime() >= depuis30; }).length; }, 0);
+  var hausses = produits.filter(function(p) { return p.prixAvant !== null && p.prix > p.prixAvant; }).length;
+  var baisses = produits.filter(function(p) { return p.prixAvant !== null && p.prix < p.prixAvant; }).length;
+  var h = '<div class="cc-card"><div class="cc-title">' + titre +
+    '<button class="btn btn-ghost btn-sm" onclick="goTo(\'screen-veille\')" style="margin-left:auto;width:auto;padding:4px 8px;font-size:12px">+ Relevé</button></div>';
+  if (!produits.length) return h + '<div class="cc-vide">Aucun relevé pour l’instant</div></div>';
+  h += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px;text-align:center">' +
+    [[produits.length, 'Produits suivis'], [nbRel, 'Relevés'], [recents, 'Sur 30 jours'], ['<span style="color:var(--brand)">▼' + baisses + '</span> <span style="color:var(--success)">▲' + hausses + '</span>', 'Baisses / hausses']]
+      .map(function(k) { return '<div style="background:var(--light-gray,#f4f4f4);border-radius:8px;padding:8px 4px"><div style="font-weight:800;font-size:16px">' + k[0] + '</div><div style="font-size:10.5px;color:var(--dark-gray)">' + k[1] + '</div></div>'; }).join('') +
+    '</div>';
+  h += '<div class="cc-sub" style="margin:4px 0 2px">Touchez un produit pour voir sa courbe</div>';
+  return h + veilleTableau(produits, false) + '</div>';
+}
+
+function veilleRenderDashMgr() {
+  var c = document.getElementById('veille-dash-mgr');
+  if (!c) return;
+  var btn = document.querySelector('#cc-tabs button[data-tab="veille"]');
+  var ok = aAcces('veille');
+  if (btn) btn.style.display = ok ? '' : 'none';
+  if (!ok) { c.innerHTML = ''; if (typeof _ccOnglet !== 'undefined' && _ccOnglet === 'veille') ccOnglet('vue'); return; }
+  var ens = (typeof _mgrFilterEnseigne !== 'undefined' && _mgrFilterEnseigne) || '';
+  var produits = veilleProduits(veilleTous(), ens ? function(r) { return !r.enseigne || r.enseigne === ens; } : null);
+  c.innerHTML = veilleBlocDash(produits, 'Veille concurrentielle' + (ens ? ' — ' + eh(ens) : ''));
+}
+
+function veilleRenderDashCDS() {
+  var sc = document.querySelector('#screen-cds-dashboard > .content');
+  if (!sc) return;
+  var c = document.getElementById('veille-dash-cds');
+  if (!aAcces('veille')) { if (c) c.remove(); return; }
+  if (!c) { c = document.createElement('div'); c.id = 'veille-dash-cds'; c.style.marginTop = '16px'; sc.appendChild(c); }
+  c.innerHTML = veilleBlocDash(veilleProduits(veilleTous()), 'Veille concurrentielle');
+}
+
+// Accueil déjà affiché avant le chargement de ce module : on redessine les tuiles
+try { if (currentAccount) renderHomeRoleCards(); } catch (e) {}
 </script>
 </body>
 </html>
