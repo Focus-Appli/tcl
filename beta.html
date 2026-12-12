@@ -16928,7 +16928,7 @@ new MutationObserver(function(muts) {
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
 </script>
-<!-- ═══════ VEILLE CONCURRENTIELLE (v19.40 beta) ═══════ -->
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.41 beta) ═══════ -->
 <script>
 (function() {
   // Écran créé ici : rien d'autre à ajouter dans le HTML
@@ -17027,7 +17027,7 @@ imgScanner(document.body);
 // Cache des relevés (lecture serveur) + relevés en attente d'envoi (hors ligne)
 var VEILLE_CLE = PFX + 'veille';
 var VEILLE_ATTENTE = PFX + 'veille_attente';
-var _veille = { produit: '', suivi: '', ens: null, enCours: false, serveurKo: false };
+var _veille = { produit: '', suivi: '', ens: null, fu: '', fm: '', fg: '', enCours: false, serveurKo: false };
 
 function veilleLocal(cle, val) {
   try {
@@ -17264,7 +17264,7 @@ function veilleRenderEvol() {
   if (!z) return;
   veilleMajSuivi();
   var tous = veilleTous(), ens = _veille.ens || '';
-  var produits = veilleProduits(tous, ens ? function(r) { return r.enseigne === ens; } : null), h = '';
+  var produits = veilleProduits(tous, veilleFiltreActif() ? veilleFiltreReleve : null), h = '';
   var av = document.getElementById('veille-avert');
   if (av) av.style.display = _veille.serveurKo ? '' : 'none';
   if (tous.length) {
@@ -17272,23 +17272,49 @@ function veilleRenderEvol() {
     if (produits.length) {
       if (!_veille.produit || !produits.some(function(p) { return p.cle === _veille.produit; })) _veille.produit = produits[0].cle;
       h += '<select class="form-select" id="veille-choix" onchange="_veille.produit=this.value;veilleRenderEvol()" style="margin-bottom:12px">' +
-        produits.map(function(p) { return '<option value="' + eh(p.cle) + '"' + (p.cle === _veille.produit ? ' selected' : '') + '>' + eh(p.nom) + (p.marque ? ' (' + eh(p.marque) + ')' : '') + ' — ' + p.releves.length + ' relevé(s)</option>'; }).join('') +
+        produits.map(function(p) { return '<option value="' + eh(p.cle) + '"' + (p.cle === _veille.produit ? ' selected' : '') + '>' + eh(p.nom) + ((p.marque || p.gamme) ? ' (' + eh([p.marque, p.gamme].filter(Boolean).join(' · ')) + ')' : '') + ' — ' + p.releves.length + ' relevé(s)</option>'; }).join('') +
         '</select>' + veilleDetailProduit(produits.filter(function(p) { return p.cle === _veille.produit; })[0]) + '</div>';
       h += '<div class="cc-card"><div class="cc-title">Tous les produits suivis' + (ens ? ' — ' + eh(ens) : '') + '</div>' + veilleTableau(produits, true) + '</div>';
-    } else h += '<div class="cc-vide">Aucun relevé pour cette enseigne</div></div>';
+    } else h += '<div class="cc-vide">' + veilleVideFiltre() + '</div></div>';
   } else {
     h += '<div class="cc-card" style="margin-top:14px"><div class="cc-vide">Aucun relevé pour l’instant. Le premier relevé saisi apparaîtra ici, avec son évolution dans le tableau de bord.</div></div>';
   }
   z.innerHTML = h;
 }
 
-// Choix de l'enseigne affichée (évolution + tableaux de bord), partagé entre les écrans
+// Filtres affichés (évolution + tableaux de bord), partagés entre les écrans :
+// enseigne, puis univers › marque › gamme (v19.41). Chaque menu ne propose que ce qui existe avec les filtres au-dessus.
+function veilleFiltreActif() { return !!(_veille.ens || _veille.fu || _veille.fm || _veille.fg); }
+function veilleFiltreReleve(r, sauf) {
+  if (_veille.ens && sauf !== 'ens' && r.enseigne !== _veille.ens) return false;
+  if (_veille.fu && sauf !== 'fu' && veilleNorm(r.categorie) !== veilleNorm(_veille.fu)) return false;
+  if (_veille.fm && sauf !== 'fm' && sauf !== 'fu' && veilleNorm(r.marque) !== veilleNorm(_veille.fm)) return false;
+  if (_veille.fg && sauf !== 'fg' && sauf !== 'fm' && sauf !== 'fu' && veilleNorm(r.gamme) !== veilleNorm(_veille.fg)) return false;
+  return true;
+}
+function veilleVideFiltre() { return (_veille.fu || _veille.fm || _veille.fg) ? 'Aucun relevé pour ces filtres' : 'Aucun relevé pour cette enseigne'; }
+function veilleFiltreChoix(cle, val) {
+  _veille[cle] = val;
+  if (cle === 'fu') { _veille.fm = ''; _veille.fg = ''; }
+  if (cle === 'fm') _veille.fg = '';
+  veilleRafraichir();
+}
 function veilleFiltreEns() {
-  var l = veilleUniq(veilleTous().map(function(r) { return r.enseigne; })).sort(function(a, b) { return a.localeCompare(b); });
-  if (_veille.ens && l.indexOf(_veille.ens) === -1) l.push(_veille.ens);
-  return '<select class="form-select" onchange="_veille.ens=this.value;veilleRafraichir()" style="margin-bottom:10px">' +
-    '<option value="">🏬 Toutes les enseignes</option>' +
-    l.map(function(e) { return '<option value="' + eh(e) + '"' + (e === _veille.ens ? ' selected' : '') + '>🏬 ' + eh(e) + '</option>'; }).join('') + '</select>';
+  var tous = veilleTous();
+  var menu = function(cle, champ, ico, tout) {
+    var l = veilleUniq(tous.filter(function(r) { return veilleFiltreReleve(r, cle); }).map(function(r) { return r[champ]; })).sort(function(a, b) { return a.localeCompare(b); });
+    var v = _veille[cle];
+    if (v && !l.some(function(x) { return veilleNorm(x) === veilleNorm(v); })) l.push(v);
+    if (cle !== 'ens' && l.length < 1) return '';
+    return '<select class="form-select" onchange="veilleFiltreChoix(\'' + cle + '\',this.value)" style="margin:0;min-width:0">' +
+      '<option value="">' + ico + ' ' + tout + '</option>' +
+      l.map(function(e) { return '<option value="' + eh(e) + '"' + (veilleNorm(e) === veilleNorm(v) ? ' selected' : '') + '>' + ico + ' ' + eh(e) + '</option>'; }).join('') + '</select>';
+  };
+  var m = [menu('ens', 'enseigne', '🏬', 'Toutes les enseignes'), menu('fu', 'categorie', '🗂️', 'Tous les univers'),
+           menu('fm', 'marque', '🏷️', 'Toutes les marques'), menu('fg', 'gamme', '📚', 'Toutes les gammes')].filter(Boolean);
+  var raz = (_veille.fu || _veille.fm || _veille.fg)
+    ? '<div style="text-align:right;margin:-4px 0 8px"><a href="#" onclick="_veille.fu=_veille.fm=_veille.fg=\'\';veilleRafraichir();return false" style="font-size:12px;color:var(--brand)">✕ Effacer univers / marque / gamme</a></div>' : '';
+  return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-bottom:10px">' + m.join('') + '</div>' + raz;
 }
 
 function veilleGarderBrouillon() {
@@ -17535,7 +17561,7 @@ function veilleTableau(produits, ici) {
                    : 'veilleOuvrir(' + jsq(p.cle) + ')';
     return '<div onclick="' + clic + '" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--beige);cursor:pointer">' +
       '<div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + eh(p.nom) + '</div>' +
-        '<div style="font-size:11.5px;color:var(--dark-gray)">' + (p.marque ? eh(p.marque) + ' · ' : '') + p.releves.length + ' relevé(s) · ' + veilleDateCourte(p.dernier.date) + '</div></div>' +
+        '<div style="font-size:11.5px;color:var(--dark-gray)">' + (p.marque ? eh(p.marque) + ' · ' : '') + (p.gamme ? eh(p.gamme) + ' · ' : '') + p.releves.length + ' relevé(s) · ' + veilleDateCourte(p.dernier.date) + '</div></div>' +
       '<div>' + veilleSpark(p.jours) + '</div>' +
       '<div style="text-align:right;min-width:92px"><div style="font-weight:800;font-size:14px">' + veilleEuro(p.prix) + '</div>' +
         '<div style="font-size:11px">' + (veilleEcart(p.prix, p.prixAvant) || '<span style="color:var(--dark-gray)">stable</span>') + '</div>' +
@@ -17555,7 +17581,7 @@ function veilleBlocDash(produits, titre, filtre) {
   var baisses = produits.filter(function(p) { return p.prixAvant !== null && p.prix < p.prixAvant; }).length;
   var h = '<div class="cc-card"><div class="cc-title">' + titre +
     '<button class="btn btn-ghost btn-sm" onclick="goTo(\'screen-veille\')" style="margin-left:auto;width:auto;padding:4px 8px;font-size:12px">+ Relevé</button></div>' + (filtre || '');
-  if (!produits.length) return h + '<div class="cc-vide">' + (_veille.ens ? 'Aucun relevé pour cette enseigne' : 'Aucun relevé pour l’instant') + '</div></div>';
+  if (!produits.length) return h + '<div class="cc-vide">' + (veilleFiltreActif() ? veilleVideFiltre() : 'Aucun relevé pour l’instant') + '</div></div>';
   h += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px;text-align:center">' +
     [[produits.length, 'Produits suivis'], [nbRel, 'Relevés'], [recents, 'Sur 30 jours'], ['<span style="color:var(--brand)">▼' + baisses + '</span> <span style="color:var(--success)">▲' + hausses + '</span>', 'Baisses / hausses']]
       .map(function(k) { return '<div style="background:var(--light-gray,#f4f4f4);border-radius:8px;padding:8px 4px"><div style="font-weight:800;font-size:16px">' + k[0] + '</div><div style="font-size:10.5px;color:var(--dark-gray)">' + k[1] + '</div></div>'; }).join('') +
@@ -17574,7 +17600,7 @@ function veilleRenderDashMgr() {
   // Par défaut : l'enseigne choisie dans le filtre du tableau de bord ; ensuite, le choix propre à la veille
   if (_veille.ens === null) _veille.ens = (typeof _mgrFilterEnseigne !== 'undefined' && _mgrFilterEnseigne) || '';
   var ens = _veille.ens;
-  var produits = veilleProduits(veilleTous(), ens ? function(r) { return r.enseigne === ens; } : null);
+  var produits = veilleProduits(veilleTous(), veilleFiltreActif() ? veilleFiltreReleve : null);
   c.innerHTML = veilleBlocDash(produits, 'Veille concurrentielle' + (ens ? ' — ' + eh(ens) : ''), veilleFiltreEns());
 }
 
@@ -17585,7 +17611,7 @@ function veilleRenderDashCDS() {
   if (!aAcces('veille')) { if (c) c.remove(); return; }
   if (!c) { c = document.createElement('div'); c.id = 'veille-dash-cds'; c.style.marginTop = '16px'; sc.appendChild(c); }
   var ens = _veille.ens || '';
-  c.innerHTML = veilleBlocDash(veilleProduits(veilleTous(), ens ? function(r) { return r.enseigne === ens; } : null), 'Veille concurrentielle' + (ens ? ' — ' + eh(ens) : ''), veilleFiltreEns());
+  c.innerHTML = veilleBlocDash(veilleProduits(veilleTous(), veilleFiltreActif() ? veilleFiltreReleve : null), 'Veille concurrentielle' + (ens ? ' — ' + eh(ens) : ''), veilleFiltreEns());
 }
 
 // Accueil déjà affiché avant le chargement de ce module : on redessine les tuiles
