@@ -16928,7 +16928,7 @@ new MutationObserver(function(muts) {
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
 </script>
-<!-- ═══════ VEILLE CONCURRENTIELLE (v19.39 beta) ═══════ -->
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.40 beta) ═══════ -->
 <script>
 (function() {
   // Écran créé ici : rien d'autre à ajouter dans le HTML
@@ -16940,7 +16940,7 @@ imgScanner(document.body);
     '<button class="btn-icon" aria-label="Actualiser" title="Actualiser" onclick="veilleCharger(true)" style="font-size:17px;margin-left:auto">&#128260;</button></div>' +
     '<div class="content" id="veille-zone"></div>';
   document.body.appendChild(ecran);
-  [['screen-veille-ref', 'Référentiel concurrents', 'vref-zone'], ['screen-veille-export', 'Export Excel de la veille', 'vexp-zone']].forEach(function(e) {
+  [['screen-veille-ref', 'Référentiel concurrents', 'vref-zone'], ['screen-veille-export', 'Export Excel de la veille', 'vexp-zone'], ['screen-veille-gestion', 'Gérer la veille', 'vges-zone']].forEach(function(e) {
     var d = document.createElement('div');
     d.className = 'screen'; d.id = e[0];
     d.innerHTML = '<div class="topbar"><button class="topbar-back" aria-label="Retour" onclick="goTo(\'screen-veille\')">←</button>' +
@@ -17005,6 +17005,7 @@ imgScanner(document.body);
     if (id === 'screen-veille') renderVeille();
     if (id === 'screen-veille-ref') vrefOuvrir();
     if (id === 'screen-veille-export') vexpRendu();
+    if (id === 'screen-veille-gestion') { vgesRendu(); veilleCharger(true, vgesRendu); }
     if (id === 'screen-mgr-dashboard' || id === 'screen-cds-dashboard') veilleCharger(false);
   };
   var _rmd = renderMgrDashboard;
@@ -17151,7 +17152,8 @@ function veilleEnseignesSaisie() {
   if (!scoped.length) scoped = actifs;
   var l = scoped.map(function(p) { return p.enseigne; });
   if (!l.filter(Boolean).length) l = l.concat(veilleTous().map(function(r) { return r.enseigne; }));
-  return veilleUniq(l).sort(function(a, b) { return a.localeCompare(b); });
+  var ex = veilleExclues();
+  return veilleUniq(l).filter(function(e) { return ex.indexOf(e) === -1; }).sort(function(a, b) { return a.localeCompare(b); });
 }
 
 function renderVeille() {
@@ -17171,6 +17173,7 @@ function renderVeille() {
     '<span style="flex:1"><b>Relever la guelte</b><br><span style="font-size:11.5px;color:var(--dark-gray)">Réglage manager, pour tous les utilisateurs</span></span></label>';
   h += '<div style="display:flex;gap:8px;margin-bottom:12px">' +
     (veilleGereRef() ? '<button class="btn btn-secondary btn-sm" style="flex:1" onclick="goTo(\'screen-veille-ref\')">⚙️ Référentiel</button>' : '') +
+    (veilleGereRef() ? '<button class="btn btn-secondary btn-sm" style="flex:1" onclick="goTo(\'screen-veille-gestion\')">🧹 Gérer</button>' : '') +
     '<button class="btn btn-secondary btn-sm" style="flex:1" onclick="goTo(\'screen-veille-export\')">📥 Export Excel</button></div>';
   h += '<div class="rapport-fill-section">' +
     '<div class="rapport-fill-label">Nouveau relevé</div>' +
@@ -17210,7 +17213,10 @@ function veilleMajSuivi() {
   if (!_veille.ajout) veilleCascade();
   var z = document.getElementById('veille-a-relever');
   if (!z) return;
-  if (!produits.length) { z.innerHTML = ''; return; }
+  // v19.40 : seulement les produits déjà relevés dans l'enseigne choisie (et pas retirés par un admin)
+  var M = veilleMasques();
+  produits = ens ? produits.filter(function(p) { return !veilleProduitMasque(p, M) && p.releves.some(function(r) { return r.enseigne === ens; }); }) : [];
+  if (!produits.length) { z.innerHTML = ens ? '' : '<div style="border-top:1px solid var(--beige);margin-top:14px;padding-top:10px;font-size:12px;color:var(--dark-gray)">Choisissez l’enseigne pour voir les produits à relever ce mois-ci.</div>'; return; }
   var reste = produits.filter(function(p) { return !veilleCeMois(p, ens); });
   var h = '<div style="border-top:1px solid var(--beige);margin-top:14px;padding-top:10px">' +
     '<div style="font-size:12.5px;font-weight:700;margin-bottom:6px">À relever ce mois-ci' + (ens ? ' chez ' + eh(ens) : '') +
@@ -17650,10 +17656,13 @@ function veilleCascade() {
     marques = veilleUniq(marques.concat(tous.filter(function(r) { return !cc.categorie || r.categorie === cc.categorie; }).map(function(r) { return r.marque; })).concat([cc.marque]));
     gammes = veilleUniq(gammes.concat(tous.filter(function(r) { return n(r.marque) === n(cc.marque); }).map(function(r) { return r.gamme; })).concat([cc.gamme]));
   }
+  var M = veilleMasques();
+  marques = marques.filter(function(x) { return x === cc.marque || !M.marques[n(x)]; });
+  gammes = gammes.filter(function(x) { return x === cc.gamme || !M.gammes[n(cc.marque) + '|' + n(x)]; });
   var tri = function(l) { return l.sort(function(a, b) { return a.localeCompare(b); }); };
   // Produits déjà suivis, filtrés par les choix au-dessus
   var produits = veilleProduits(tous).filter(function(p) {
-    return p.cle === _veille.suivi || ((!cc.categorie || n(p.categorie) === n(cc.categorie)) && (!cc.marque || n(p.marque) === n(cc.marque)) && (!cc.gamme || n(p.gamme) === n(cc.gamme)));
+    return p.cle === _veille.suivi || (!veilleProduitMasque(p, M) && (!cc.categorie || n(p.categorie) === n(cc.categorie)) && (!cc.marque || n(p.marque) === n(cc.marque)) && (!cc.gamme || n(p.gamme) === n(cc.gamme)));
   }).sort(function(a, b) { return String(a.nom).localeCompare(String(b.nom)); });
   var ens = veilleVal('veille-enseigne');
   var AJ = '__ajout__';
@@ -17787,7 +17796,7 @@ function vrefEnregistrer(btn) {
   if (!veilleGereRef()) return;
   var ref = { libre: !!_vref.libre, cats: _vref.cats.map(function(c) {
     return { nom: String(c.nom || '').trim(), marques: c.marques.map(function(m) { return { nom: String(m.nom || '').trim(), gammes: veilleUniq(m.gammes) }; }).filter(function(m) { return m.nom; }) };
-  }).filter(function(c) { return c.nom; }) };
+  }).filter(function(c) { return c.nom; }), masques: veilleMasquesListe(), exclues: veilleExclues() };
   if (!navigator.onLine) { showToast('📵 Connexion nécessaire pour enregistrer le référentiel'); return; }
   if (btn) btn.disabled = true;
   apiPostJSON({ action: 'veilleRefSauver', ref: ref }).then(function(res) {
@@ -17798,6 +17807,117 @@ function vrefEnregistrer(btn) {
       vrefOuvrir(true);
     } else showToast('⚠️ ' + ((res && res.message) || 'Enregistrement impossible : mettez à jour l’Apps Script (Focus_veille v19.37)'));
   }).catch(function() { if (btn) btn.disabled = false; showToast('📵 Envoi impossible, réessayez'); });
+}
+
+// ═══ v19.40 : gestion admin — retirer / remettre marque, gamme, produit ; enseignes relevées ═══
+// Enregistré avec le référentiel (onglet VeilleRef) : ref.masques = { marques, gammes ("marque|gamme"), produits } (clés normalisées),
+// ref.exclues = enseignes non relevées. Les relevés passés restent dans l'historique, les tableaux de bord et l'export.
+function veilleMasques() {
+  var m = (veilleCache().ref || {}).masques || {};
+  var s = function(l) { var o = {}; (Array.isArray(l) ? l : []).forEach(function(k) { o[k] = 1; }); return o; };
+  return { marques: s(m.marques), gammes: s(m.gammes), produits: s(m.produits) };
+}
+function veilleExclues() { var e = (veilleCache().ref || {}).exclues; return Array.isArray(e) ? e : []; }
+function veilleMarqueMasquee(marque, M) { M = M || veilleMasques(); return !!M.marques[veilleNorm(marque)]; }
+function veilleGammeMasquee(marque, gamme, M) { M = M || veilleMasques(); return !!M.gammes[veilleNorm(marque) + '|' + veilleNorm(gamme)]; }
+function veilleProduitMasque(p, M) {
+  M = M || veilleMasques();
+  return !!(M.produits[p.cle] || (p.marque && M.marques[veilleNorm(p.marque)]) || (p.gamme && M.gammes[veilleNorm(p.marque) + '|' + veilleNorm(p.gamme)]));
+}
+
+// Envoi : le référentiel actuel (ou celui par défaut) + masques + enseignes exclues
+function veilleGestionSauver(masques, exclues, ok) {
+  if (!veilleGereRef()) return;
+  if (!navigator.onLine) { showToast('📵 Connexion nécessaire'); return; }
+  var r = veilleRef();
+  var ref = { libre: veilleRefValide(veilleCache().ref) ? veilleCache().ref.libre !== false : VEILLE_REF_DEFAUT.libre !== false, cats: r.cats, masques: masques, exclues: exclues };
+  apiPostJSON({ action: 'veilleRefSauver', ref: ref }).then(function(res) {
+    if (res && res.status === 'ok' && res.ref) {
+      if (!res.ref.masques) { showToast('⚠️ Mettez à jour l’Apps Script (Focus_veille v19.40) pour enregistrer ce réglage'); return; }
+      var c = veilleCache(); c.ref = res.ref; veilleLocal(VEILLE_CLE, c);
+      if (ok) showToast(ok);
+      vgesRendu();
+    } else showToast('⚠️ ' + ((res && res.message) || 'Enregistrement impossible'));
+  }).catch(function() { showToast('📵 Envoi impossible, réessayez'); });
+}
+function veilleMasquesListe() {
+  var m = (veilleCache().ref || {}).masques || {};
+  return { marques: (m.marques || []).slice(), gammes: (m.gammes || []).slice(), produits: (m.produits || []).slice() };
+}
+function vgesBasculer(type, cle, nom) {
+  var m = veilleMasquesListe(), l = m[type], i = l.indexOf(cle);
+  var lib = { marques: 'la marque', gammes: 'la gamme', produits: 'le produit' }[type];
+  if (i === -1) {
+    if (!demander('vges' + type + cle, 'Retirer ' + lib + ' « ' + nom + ' » des listes de saisie ? Les relevés déjà faits restent dans l’historique.', vgesBasculer, this, arguments)) return;
+    l.push(cle);
+  } else l.splice(i, 1);
+  veilleGestionSauver(m, veilleExclues(), i === -1 ? '🗑️ « ' + nom + ' » retiré des listes' : '↺ « ' + nom + ' » remis dans les listes');
+}
+function vgesEnseigne(ens, relevee) {
+  var l = veilleExclues().filter(function(e) { return e !== ens; });
+  if (!relevee) l.push(ens);
+  veilleGestionSauver(veilleMasquesListe(), l, relevee ? '✅ ' + ens + ' incluse dans le relevé' : '🚫 ' + ens + ' exclue du relevé');
+}
+
+var _vges = { ouvert: {} };
+function vgesRendu() {
+  var z = document.getElementById('vges-zone');
+  if (!z) return;
+  if (!veilleGereRef()) { goTo('screen-veille'); return; }
+  var M = veilleMasques(), tous = veilleTous(), n = veilleNorm, ex = veilleExclues();
+  // Enseignes : celles des PDV actifs + celles déjà relevées + celles exclues
+  var ens = veilleUniq(getPDVList().filter(function(p) { return (p.statut || 'actif') === 'actif'; }).map(function(p) { return p.enseigne; })
+    .concat(tous.map(function(r) { return r.enseigne; })).concat(ex)).sort(function(a, b) { return a.localeCompare(b); });
+  var h = '<div class="cc-card"><div class="cc-title">🏬 Enseignes relevées</div>' +
+    '<div class="cc-sub" style="margin-bottom:6px">Décochez une enseigne pour la retirer du choix à la saisie.</div>' +
+    (ens.length ? ens.map(function(e) {
+      var on = ex.indexOf(e) === -1;
+      return '<label style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--beige);font-size:13.5px;cursor:pointer">' +
+        '<input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="vgesEnseigne(' + jsq(e) + ',this.checked)" style="width:20px;height:20px;flex-shrink:0">' +
+        '<span style="flex:1;' + (on ? '' : 'color:var(--dark-gray);text-decoration:line-through') + '">' + eh(e) + '</span></label>';
+    }).join('') : '<div class="cc-vide">Aucune enseigne</div>') + '</div>';
+  // Marques › gammes › produits (référentiel + relevés)
+  var arbre = {}, ordre = [];
+  var marque = function(nom) { var k = n(nom); if (!k) return null; if (!arbre[k]) { arbre[k] = { cle: k, nom: nom, gammes: {}, go: [], sans: [] }; ordre.push(k); } return arbre[k]; };
+  var gamme = function(m, nom) { var k = n(nom); if (!k) return null; if (!m.gammes[k]) { m.gammes[k] = { cle: m.cle + '|' + k, nom: nom, produits: [] }; m.go.push(k); } return m.gammes[k]; };
+  veilleRef().cats.forEach(function(c) { c.marques.forEach(function(mq) { var m = marque(mq.nom); mq.gammes.forEach(function(g) { gamme(m, g); }); }); });
+  var sansMarque = [];
+  veilleProduits(tous).forEach(function(p) {
+    var m = marque(p.marque);
+    if (!m) { sansMarque.push(p); return; }
+    var g = gamme(m, p.gamme);
+    (g ? g.produits : m.sans).push(p);
+  });
+  var bouton = function(type, cle, nom, masque) {
+    return '<button class="btn-icon" style="font-size:14px;white-space:nowrap" title="' + (masque ? 'Remettre' : 'Retirer') + '" onclick="event.stopPropagation();vgesBasculer(\'' + type + '\',' + jsq(cle) + ',' + jsq(nom) + ')">' + (masque ? '↺' : '🗑️') + '</button>';
+  };
+  var ligneProduit = function(p, retrait) {
+    var mq = !!M.produits[p.cle];
+    return '<div style="display:flex;align-items:center;gap:8px;padding:5px 0 5px ' + retrait + 'px;font-size:12.5px">' +
+      '<span style="flex:1;' + (mq ? 'color:var(--dark-gray);text-decoration:line-through' : '') + '">📦 ' + eh(p.nom) + ' <span style="color:var(--dark-gray)">· ' + p.releves.length + ' relevé(s)</span></span>' + bouton('produits', p.cle, p.nom, mq) + '</div>';
+  };
+  h += '<div class="cc-card"><div class="cc-title">🏷️ Marques, gammes et produits</div>' +
+    '<div class="cc-sub" style="margin-bottom:6px">🗑️ retire des menus de saisie et de « À relever » ; ↺ remet. L’historique des relevés est gardé.</div>';
+  ordre.sort(function(a, b) { return arbre[a].nom.localeCompare(arbre[b].nom); }).forEach(function(k) {
+    var m = arbre[k], mm = !!M.marques[k], ouv = !!_vges.ouvert[k];
+    var nb = m.sans.length + m.go.reduce(function(a, g) { return a + m.gammes[g].produits.length; }, 0);
+    h += '<div style="border-top:1px solid var(--beige)"><div onclick="_vges.ouvert[' + jsq(k) + ']=!_vges.ouvert[' + jsq(k) + '];vgesRendu()" style="display:flex;align-items:center;gap:8px;padding:9px 0;cursor:pointer">' +
+      '<span style="width:14px">' + (ouv ? '▾' : '▸') + '</span><span style="flex:1;font-weight:700;' + (mm ? 'color:var(--dark-gray);text-decoration:line-through' : '') + '">' + eh(m.nom) + '</span>' +
+      '<span style="font-size:11px;color:var(--dark-gray)">' + m.go.length + ' gamme(s) · ' + nb + ' produit(s)</span>' + bouton('marques', k, m.nom, mm) + '</div>';
+    if (ouv) {
+      m.go.sort(function(a, b) { return m.gammes[a].nom.localeCompare(m.gammes[b].nom); }).forEach(function(gk) {
+        var g = m.gammes[gk], gm = !!M.gammes[g.cle];
+        h += '<div style="display:flex;align-items:center;gap:8px;padding:6px 0 6px 22px;font-size:13px">' +
+          '<span style="flex:1;' + (gm ? 'color:var(--dark-gray);text-decoration:line-through' : '') + '">' + eh(g.nom) + ' <span style="font-size:11px;color:var(--dark-gray)">· ' + g.produits.length + ' produit(s)</span></span>' + bouton('gammes', g.cle, g.nom, gm) + '</div>';
+        g.produits.forEach(function(p) { h += ligneProduit(p, 44); });
+      });
+      m.sans.forEach(function(p) { h += ligneProduit(p, 22); });
+    }
+    h += '</div>';
+  });
+  sansMarque.forEach(function(p) { h += '<div style="border-top:1px solid var(--beige)">' + ligneProduit(p, 0) + '</div>'; });
+  if (!ordre.length && !sansMarque.length) h += '<div class="cc-vide">Rien pour l’instant</div>';
+  z.innerHTML = h + '</div>';
 }
 
 // ── Export Excel ────────────────────────────────────────────────────
