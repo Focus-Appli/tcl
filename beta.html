@@ -7593,7 +7593,11 @@ try {
   var restoredAccount = (_sess && _sess.account) ? _sess.account : null;
   var _sessValid = sessionIsValid();
   // Biométrie activée : l'écran de verrouillage couvre l'appli dès le démarrage
-  if (restoredAccount && _sessValid && bioActive()) { try { bioVerrouiller(true); } catch(e) {} }
+  // v19.43 : si le compte doit basculer beta <-> prod, on couvre l'appli SANS lancer la
+  // biométrie : c'est la page d'arrivée qui la demande (sinon empreinte demandée 2 fois).
+  var _bioAuto = !!(restoredAccount && _sessValid && bioActive());
+  var _bioBascule = _bioAuto && ((restoredAccount.beta === true) !== estBeta()) && !jetonResetDansUrl();
+  if (_bioAuto) { try { bioVerrouiller(!_bioBascule); } catch(e) {} }
 
   setTimeout(function() {
     // Un lien de reinitialisation prime sur tout le reste, session comprise
@@ -7602,6 +7606,8 @@ try {
       currentAccount = restoredAccount;
       bridgeAccountToLegacy();
       if (aiguillerSelonCompte(restoredAccount)) return;
+      // Bascule bloquée par le garde-fou : la biométrie n'a pas été lancée, on la lance ici
+      if (_bioBascule && document.getElementById('bio-lock')) { try { bioDeverrouiller(true); } catch(e) {} }
       // Bascule directe, sans animation : le splash couvre l'écran
       document.getElementById('screen-login').classList.remove('active');
       document.getElementById('screen-home').classList.add('active');
