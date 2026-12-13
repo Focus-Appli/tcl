@@ -16928,7 +16928,7 @@ new MutationObserver(function(muts) {
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
 </script>
-<!-- ═══════ VEILLE CONCURRENTIELLE (v19.41 beta) ═══════ -->
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.42 beta) ═══════ -->
 <script>
 (function() {
   // Écran créé ici : rien d'autre à ajouter dans le HTML
@@ -17947,7 +17947,7 @@ function vgesRendu() {
 }
 
 // ── Export Excel ────────────────────────────────────────────────────
-var _vexp = { du: '', au: '', secteur: '', enseigne: '', categorie: '', marque: '' };
+var _vexp = { du: '', au: '', secteur: '', enseigne: '', categorie: '', marque: '', gamme: '' };
 function vexpRendu() {
   var z = document.getElementById('vexp-zone');
   if (!z) return;
@@ -17962,20 +17962,22 @@ function vexpRendu() {
     '<div class="form-group mb-12" style="flex:1;min-width:140px"><label class="form-label">Du</label><input class="form-input" type="date" value="' + eh(_vexp.du) + '" onchange="_vexp.du=this.value;vexpRendu()"></div>' +
     '<div class="form-group mb-12" style="flex:1;min-width:140px"><label class="form-label">Au</label><input class="form-input" type="date" value="' + eh(_vexp.au) + '" onchange="_vexp.au=this.value;vexpRendu()"></div></div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap">' + sel('secteur', 'Secteur', 'Tous') + sel('enseigne', 'Enseigne', 'Toutes') + '</div>' +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap">' + sel('categorie', 'Univers', 'Tous') + sel('marque', 'Marque', 'Toutes') + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' + sel('categorie', 'Univers', 'Tous') + sel('marque', 'Marque', 'Toutes') + sel('gamme', 'Gamme', 'Toutes') + '</div>' +
+    '<div style="font-size:12px;color:var(--dark-gray);margin:2px 0 8px">Le fichier est un rapport prêt à partager : synthèse avec chiffres clés et graphiques, statistiques par marque et par enseigne, comparatif des prix, évolution par produit et par mois, activité terrain et liste complète des relevés.</div>' +
     '<div style="font-size:13px;margin:4px 0 12px"><b>' + n + '</b> relevé(s) à exporter</div>' +
-    '<button class="btn btn-primary mb-8" onclick="vexpTelecharger()"' + (n ? '' : ' disabled') + '>📥 Télécharger le fichier Excel</button>' +
-    '<button class="btn btn-secondary" onclick="_vexp={du:\'\',au:\'\',secteur:\'\',enseigne:\'\',categorie:\'\',marque:\'\'};vexpRendu()">Effacer les filtres</button>';
+    '<button class="btn btn-primary mb-8" onclick="vexpTelecharger()"' + (n ? '' : ' disabled') + '>📥 Télécharger le rapport Excel</button>' +
+    '<button class="btn btn-secondary" onclick="_vexp={du:\'\',au:\'\',secteur:\'\',enseigne:\'\',categorie:\'\',marque:\'\',gamme:\'\'};vexpRendu()">Effacer les filtres</button>';
   veilleCharger(false);
 }
 function vexpLignes() {
   var du = _vexp.du ? new Date(_vexp.du + 'T00:00:00').getTime() : -Infinity, au = _vexp.au ? new Date(_vexp.au + 'T23:59:59').getTime() : Infinity;
   return veilleTous().filter(function(r) {
     var t = new Date(r.date).getTime();
-    return t >= du && t <= au && ['secteur', 'enseigne', 'categorie', 'marque'].every(function(k) { return !_vexp[k] || String(r[k] || '').trim() === _vexp[k]; });
+    return t >= du && t <= au && ['secteur', 'enseigne', 'categorie', 'marque', 'gamme'].every(function(k) { return !_vexp[k] || String(r[k] || '').trim() === _vexp[k]; });
   });
 }
-function vexpTelecharger() {
+// Export simple (v19.41), gardé en secours si le rapport complet échoue
+function vexpTelechargerSimple() {
   if (typeof XLSX === 'undefined') { showToast('⏳ Module Excel en cours de chargement, réessayez dans un instant'); return; }
   var l = vexpLignes(), g = veilleGuelteActive();
   if (!l.length) return;
@@ -18022,6 +18024,571 @@ function vexpTelecharger() {
   var d = new Date();
   XLSX.writeFile(wb, 'Veille concurrentielle - ' + d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + '.xlsx');
   showToast('📥 Fichier Excel téléchargé (' + l.length + ' relevés)');
+}
+
+// ── v19.42 : export Excel « livrable » (synthèse, statistiques, graphiques Excel natifs) ──
+// Le classeur est écrit directement au format .xlsx (XML + zip de la librairie SheetJS déjà chargée),
+// ce qui permet la mise en forme et de vrais graphiques Excel, modifiables par l'utilisateur.
+var VXL = (function() {
+  var NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  var NSR = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  var NSC = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+  var NSA = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  var REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+  var CT = 'application/vnd.openxmlformats-officedocument.';
+  var PALETTE = ['1F4E79', '2E75B6', '70AD47', 'FFC000', '7F7F7F', '5B9BD5', 'ED7D31', '264478', 'A5A5A5', '9E480E', '43682B', '997300'];
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function col(c) { var s = ''; c++; while (c > 0) { var m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; }
+  function ref(r, c) { return col(c) + (r + 1); }
+  function aref(sheet, r1, c1, r2, c2) { return "'" + sheet.replace(/'/g, "''") + "'!$" + col(c1) + '$' + (r1 + 1) + ':$' + col(c2) + '$' + (r2 + 1); }
+  function serial(d) { return (d.getTime() - d.getTimezoneOffset() * 60000) / 86400000 + 25569; }
+
+  // Styles : [format, police, fond, bordure, alignement]
+  var FMT = { 164: '#,##0.00\\ "€"', 165: 'dd/mm/yyyy', 166: 'dd/mm/yyyy hh:mm', 167: '[Color10]+0.0%;[Red]-0.0%;0.0%', 168: '0.0%', 169: '[Color10]+#,##0.00\\ "€";[Red]-#,##0.00\\ "€";0.00\\ "€"', 170: '0.0' };
+  var XF = {
+    def: [0, 0, 0, 0], titre: [0, 3, 0, 0, 'v'], sous: [0, 4, 0, 0], sect: [0, 7, 0, 0, 'v'], th: [0, 2, 2, 1, 'cw'],
+    txt: [0, 0, 0, 1, 'v'], txtb: [0, 1, 6, 1, 'v'], txtw: [0, 0, 0, 1, 'w'], int: [3, 0, 0, 1, 'v'], intb: [3, 1, 6, 1, 'v'],
+    eur: [164, 0, 0, 1, 'v'], eurb: [164, 1, 6, 1, 'v'], eurV: [164, 8, 4, 1, 'v'], eurR: [164, 0, 5, 1, 'v'], pct: [168, 0, 0, 1, 'v'], pctb: [168, 1, 6, 1, 'v'],
+    var: [167, 0, 0, 1, 'v'], varb: [167, 1, 6, 1, 'v'], varE: [169, 0, 0, 1, 'v'], date: [165, 0, 0, 1, 'v'], dt: [166, 0, 0, 1, 'v'], idx: [170, 0, 0, 1, 'v'],
+    kpiV: [3, 5, 3, 0, 'c'], kpiP: [167, 5, 3, 0, 'c'], kpiL: [0, 6, 3, 0, 'cw'], note: [0, 4, 0, 0, 'w'], hausse: [0, 8, 0, 0, 'v'], baisse: [0, 9, 0, 0, 'v']
+  };
+  var XFN = Object.keys(XF), XFI = {};
+  XFN.forEach(function(k, i) { XFI[k] = i; });
+
+  function stylesXml(brand) {
+    var fonts = ['<font><sz val="10"/><name val="Calibri"/></font>', '<font><b/><sz val="10"/><name val="Calibri"/></font>',
+      '<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>', '<font><b/><sz val="18"/><color rgb="FF' + brand + '"/><name val="Calibri"/></font>',
+      '<font><i/><sz val="10"/><color rgb="FF595959"/><name val="Calibri"/></font>', '<font><b/><sz val="18"/><color rgb="FF' + brand + '"/><name val="Calibri"/></font>',
+      '<font><sz val="9"/><color rgb="FF595959"/><name val="Calibri"/></font>', '<font><b/><sz val="13"/><color rgb="FF262626"/><name val="Calibri"/></font>',
+      '<font><b/><sz val="10"/><color rgb="FF2E7D32"/><name val="Calibri"/></font>', '<font><b/><sz val="10"/><color rgb="FFC00000"/><name val="Calibri"/></font>'];
+    var fill = function(c) { return '<fill><patternFill patternType="solid"><fgColor rgb="FF' + c + '"/><bgColor indexed="64"/></patternFill></fill>'; };
+    var fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>', fill(brand), fill('F2F2F2'), fill('E2EFDA'), fill('FCE4E4'), fill('EDEDED')];
+    var b = '<left style="thin"><color rgb="FFD9D9D9"/></left><right style="thin"><color rgb="FFD9D9D9"/></right><top style="thin"><color rgb="FFD9D9D9"/></top><bottom style="thin"><color rgb="FFD9D9D9"/></bottom><diagonal/>';
+    var al = { v: '<alignment vertical="center"/>', c: '<alignment horizontal="center" vertical="center"/>', cw: '<alignment horizontal="center" vertical="center" wrapText="1"/>', w: '<alignment vertical="top" wrapText="1"/>' };
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="' + NS + '">' +
+      '<numFmts count="' + Object.keys(FMT).length + '">' + Object.keys(FMT).map(function(k) { return '<numFmt numFmtId="' + k + '" formatCode="' + esc(FMT[k]) + '"/>'; }).join('') + '</numFmts>' +
+      '<fonts count="' + fonts.length + '">' + fonts.join('') + '</fonts><fills count="' + fills.length + '">' + fills.join('') + '</fills>' +
+      '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>' + b + '</border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="' + XFN.length + '">' +
+      XFN.map(function(k) {
+        var x = XF[k];
+        return '<xf numFmtId="' + x[0] + '" fontId="' + x[1] + '" fillId="' + x[2] + '" borderId="' + x[3] + '" xfId="0"' + (x[0] ? ' applyNumberFormat="1"' : '') +
+          (x[1] ? ' applyFont="1"' : '') + (x[2] ? ' applyFill="1"' : '') + (x[3] ? ' applyBorder="1"' : '') + (x[4] ? ' applyAlignment="1">' + al[x[4]] + '</xf>' : '/>');
+      }).join('') + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  }
+
+  function Feuille(nom) { this.nom = nom; this.l = {}; this.cols = []; this.fusions = []; this.hauteurs = {}; this.graphes = []; this.maxR = 0; this.maxC = 0; }
+  Feuille.prototype.set = function(r, c, v, s) {
+    (this.l[r] = this.l[r] || {})[c] = { v: v, s: s || 'def' };
+    if (r > this.maxR) this.maxR = r; if (c > this.maxC) this.maxC = c;
+    return this;
+  };
+  Feuille.prototype.ligne = function(r, c, vals, styles) {
+    var self = this;
+    vals.forEach(function(v, i) { self.set(r, c + i, v, Array.isArray(styles) ? styles[i] : styles); });
+  };
+  Feuille.prototype.fusion = function(r1, c1, r2, c2) { this.fusions.push(ref(r1, c1) + ':' + ref(r2, c2)); };
+  Feuille.prototype.xml = function(idx, rid) {
+    var self = this, h = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="' + NS + '" xmlns:r="' + NSR + '">';
+    h += '<sheetPr>' + (this.onglet ? '<tabColor rgb="FF' + this.onglet + '"/>' : '') + '<pageSetUpPr fitToPage="1"/></sheetPr>';
+    h += '<sheetViews><sheetView workbookViewId="0"' + (idx === 0 ? ' tabSelected="1"' : '') + (this.sansGrille ? ' showGridLines="0"' : '') + '>' +
+      (this.figer ? '<pane ySplit="' + this.figer + '" topLeftCell="A' + (this.figer + 1) + '" activePane="bottomLeft" state="frozen"/>' : '') + '</sheetView></sheetViews>';
+    h += '<sheetFormatPr defaultRowHeight="15"/>';
+    if (this.cols.length) h += '<cols>' + this.cols.map(function(w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join('') + '</cols>';
+    h += '<sheetData>';
+    Object.keys(this.l).map(Number).sort(function(a, b) { return a - b; }).forEach(function(r) {
+      var ht = self.hauteurs[r];
+      h += '<row r="' + (r + 1) + '"' + (ht ? ' ht="' + ht + '" customHeight="1"' : '') + '>';
+      Object.keys(self.l[r]).map(Number).sort(function(a, b) { return a - b; }).forEach(function(c) {
+        var x = self.l[r][c], v = x.v, a = ' r="' + ref(r, c) + '" s="' + (XFI[x.s] || 0) + '"';
+        if (v instanceof Date) h += isNaN(v) ? '<c' + a + '/>' : '<c' + a + '><v>' + serial(v) + '</v></c>';
+        else if (typeof v === 'number') h += isFinite(v) ? '<c' + a + '><v>' + v + '</v></c>' : '<c' + a + '/>';
+        else if (v === null || v === undefined || v === '') h += '<c' + a + '/>';
+        else h += '<c' + a + ' t="inlineStr"><is><t xml:space="preserve">' + esc(v) + '</t></is></c>';
+      });
+      h += '</row>';
+    });
+    h += '</sheetData>';
+    if (this.filtre) h += '<autoFilter ref="' + this.filtre + '"/>';
+    if (this.fusions.length) h += '<mergeCells count="' + this.fusions.length + '">' + this.fusions.map(function(m) { return '<mergeCell ref="' + m + '"/>'; }).join('') + '</mergeCells>';
+    h += '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.6" header="0.3" footer="0.3"/>';
+    h += '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>';
+    h += '<headerFooter><oddFooter>' + esc('&L&8' + (this.pied || '') + '&R&8Page &P / &N') + '</oddFooter></headerFooter>';
+    if (this.sauts && this.sauts.length) h += '<rowBreaks count="' + this.sauts.length + '" manualBreakCount="' + this.sauts.length + '">' + this.sauts.map(function(r) { return '<brk id="' + r + '" max="16383" man="1"/>'; }).join('') + '</rowBreaks>';
+    if (this.graphes.length) h += '<drawing r:id="' + rid + '"/>';
+    return h + '</worksheet>';
+  };
+
+  function txt(t, sz, gras) {
+    return '<c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="' + sz + '" b="' + (gras ? 1 : 0) + '"/></a:pPr><a:r><a:rPr lang="fr-FR" sz="' + sz + '" b="' + (gras ? 1 : 0) + '"/><a:t>' + esc(t) + '</a:t></a:r></a:p></c:rich></c:tx>';
+  }
+  function remp(c) { return '<c:spPr><a:solidFill><a:srgbClr val="' + c + '"/></a:solidFill></c:spPr>'; }
+  function cache(vals, num, fmt) {
+    var t = num ? 'numCache' : 'strCache';
+    return '<c:' + t + '>' + (num ? '<c:formatCode>' + esc(fmt || 'General') + '</c:formatCode>' : '') + '<c:ptCount val="' + vals.length + '"/>' +
+      vals.map(function(v, i) { return (v === null || v === '' || v === undefined || (num && !isFinite(v))) ? '' : '<c:pt idx="' + i + '"><c:v>' + esc(v) + '</c:v></c:pt>'; }).join('') + '</c:' + t + '>';
+  }
+  // g : { type: 'col' | 'line' | 'doughnut', titre, cats: { f, v }, series: [{ nom, f, v, couleur }], fmt, de: [r, c], a: [r, c] }
+  function grapheXml(g, brand) {
+    var lbl = function(pct) {
+      return '<c:dLbls>' + (pct ? '' : '<c:numFmt formatCode="' + esc(g.fmt || '#,##0') + '" sourceLinked="0"/>') + '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>' +
+        '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="800"/></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>' + (pct ? '' : '<c:dLblPos val="' + (g.type === 'line' ? 't' : 'outEnd') + '"/>') +
+        '<c:showLegendKey val="0"/><c:showVal val="' + (pct ? 0 : 1) + '"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="' + (pct ? 1 : 0) + '"/><c:showBubbleSize val="0"/>' +
+        (pct ? '<c:showLeaderLines val="1"/>' : '') + '</c:dLbls>';
+    };
+    var cat = '<c:cat><c:strRef><c:f>' + esc(g.cats.f) + '</c:f>' + cache(g.cats.v, false) + '</c:strRef></c:cat>';
+    var ser = g.series.map(function(s, i) {
+      var couleur = s.couleur || (i === 0 && g.type !== 'line' ? brand : PALETTE[i % PALETTE.length]);
+      var h = '<c:ser><c:idx val="' + i + '"/><c:order val="' + i + '"/><c:tx><c:v>' + esc(s.nom) + '</c:v></c:tx>';
+      if (g.type === 'doughnut') {
+        h += '<c:spPr><a:ln w="12700"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></c:spPr>';
+        h += s.v.map(function(v, j) { return '<c:dPt><c:idx val="' + j + '"/><c:bubble3D val="0"/>' + remp(j === 0 ? brand : PALETTE[(j - 1) % PALETTE.length]) + '</c:dPt>'; }).join('');
+        h += lbl(true);
+      } else if (g.type === 'line') {
+        h += '<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="' + couleur + '"/></a:solidFill><a:round/></a:ln></c:spPr>' +
+          '<c:marker><c:symbol val="circle"/><c:size val="5"/>' + remp(couleur) + '</c:marker>';
+        if (g.series.length === 1) h += lbl(false);
+      } else {
+        h += remp(couleur) + '<c:invertIfNegative val="0"/>' + lbl(false);
+      }
+      h += cat + '<c:val><c:numRef><c:f>' + esc(s.f) + '</c:f>' + cache(s.v, true, g.fmt) + '</c:numRef></c:val>';
+      if (g.type === 'line') h += '<c:smooth val="0"/>';
+      return h + '</c:ser>';
+    }).join('');
+    var axes = '<c:catAx><c:axId val="5001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:numFmt formatCode="General" sourceLinked="0"/>' +
+      '<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>' +
+      '<c:txPr><a:bodyPr rot="' + (g.cats.v.length > 6 ? -2700000 : 0) + '" vert="horz"/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="800"/></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>' +
+      '<c:crossAx val="5002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>' +
+      '<c:valAx><c:axId val="5002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>' +
+      '<c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="E7E6E6"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>' +
+      '<c:numFmt formatCode="' + esc(g.fmt || '#,##0') + '" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>' +
+      '<c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="800"/></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>' +
+      '<c:crossAx val="5001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>';
+    var corps;
+    if (g.type === 'doughnut') corps = '<c:doughnutChart><c:varyColors val="1"/>' + ser + '<c:firstSliceAng val="0"/><c:holeSize val="55"/></c:doughnutChart>';
+    else if (g.type === 'line') corps = '<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>' + ser + '<c:marker val="1"/><c:axId val="5001"/><c:axId val="5002"/></c:lineChart>' + axes;
+    else corps = '<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>' + ser + '<c:gapWidth val="60"/><c:axId val="5001"/><c:axId val="5002"/></c:barChart>' + axes;
+    var legende = (g.type === 'doughnut' || g.series.length > 1) ? '<c:legend><c:legendPos val="' + (g.type === 'doughnut' ? 'r' : 'b') + '"/><c:overlay val="0"/>' +
+      '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="800"/></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr></c:legend>' : '';
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="' + NSC + '" xmlns:a="' + NSA + '" xmlns:r="' + NSR + '">' +
+      '<c:roundedCorners val="0"/><c:chart><c:title>' + txt(g.titre, 1100, true) + '<c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>' +
+      '<c:plotArea><c:layout/>' + corps + '<c:spPr><a:noFill/></c:spPr></c:plotArea>' + legende + '<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>' +
+      '<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr>' +
+      '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="Calibri"/></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr></c:chartSpace>';
+  }
+  function dessinXml(graphes, n0) {
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="' + NSA + '">' +
+      graphes.map(function(g, i) {
+        var p = function(t, x) { return '<xdr:' + t + '><xdr:col>' + x[1] + '</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>' + x[0] + '</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:' + t + '>'; };
+        return '<xdr:twoCellAnchor editAs="oneCell">' + p('from', g.de) + p('to', g.a) + '<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="' + (n0 + i + 2) + '" name="Graphique ' + (n0 + i + 1) + '"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>' +
+          '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="' + NSC + '"><c:chart xmlns:c="' + NSC + '" xmlns:r="' + NSR + '" r:id="rId' + (i + 1) + '"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>';
+      }).join('') + '</xdr:wsDr>';
+  }
+
+  function classeur(feuilles, opts) {
+    var brand = opts.brand || 'CC0000', f = {}, enc = new TextEncoder();
+    var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="' + CT + 'spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="' + CT + 'spreadsheetml.styles+xml"/>' +
+      '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="' + CT + 'extended-properties+xml"/>';
+    var wbRels = '', sheets = '', noms = '', nG = 0, nD = 0;
+    feuilles.forEach(function(s, i) {
+      var n = i + 1;
+      ct += '<Override PartName="/xl/worksheets/sheet' + n + '.xml" ContentType="' + CT + 'spreadsheetml.worksheet+xml"/>';
+      wbRels += '<Relationship Id="rId' + n + '" Type="' + REL + 'worksheet" Target="worksheets/sheet' + n + '.xml"/>';
+      sheets += '<sheet name="' + esc(s.nom) + '" sheetId="' + n + '" r:id="rId' + n + '"/>';
+      if (s.filtre) noms += '<definedName name="_xlnm._FilterDatabase" localSheetId="' + i + '" hidden="1">' + esc("'" + s.nom.replace(/'/g, "''") + "'!" + s.filtre.replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')) + '</definedName>';
+      if (s.figer) noms += '<definedName name="_xlnm.Print_Titles" localSheetId="' + i + '">' + esc("'" + s.nom.replace(/'/g, "''") + "'!$" + s.figer + ':$' + s.figer) + '</definedName>';
+      f['xl/worksheets/sheet' + n + '.xml'] = s.xml(i, 'rId1');
+      if (s.graphes.length) {
+        nD++;
+        f['xl/worksheets/_rels/sheet' + n + '.xml.rels'] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId1" Type="' + REL + 'drawing" Target="../drawings/drawing' + nD + '.xml"/></Relationships>';
+        ct += '<Override PartName="/xl/drawings/drawing' + nD + '.xml" ContentType="' + CT + 'drawing+xml"/>';
+        var dr = '';
+        s.graphes.forEach(function(g, j) {
+          nG++;
+          f['xl/charts/chart' + nG + '.xml'] = grapheXml(g, brand);
+          ct += '<Override PartName="/xl/charts/chart' + nG + '.xml" ContentType="' + CT + 'drawingml.chart+xml"/>';
+          dr += '<Relationship Id="rId' + (j + 1) + '" Type="' + REL + 'chart" Target="../charts/chart' + nG + '.xml"/>';
+        });
+        f['xl/drawings/drawing' + nD + '.xml'] = dessinXml(s.graphes, nG - s.graphes.length);
+        f['xl/drawings/_rels/drawing' + nD + '.xml.rels'] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + dr + '</Relationships>';
+      }
+    });
+    var n = feuilles.length;
+    wbRels += '<Relationship Id="rId' + (n + 1) + '" Type="' + REL + 'styles" Target="styles.xml"/>';
+    f['[Content_Types].xml'] = ct + '</Types>';
+    f['_rels/.rels'] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="' + REL + 'officeDocument" Target="xl/workbook.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+      '<Relationship Id="rId3" Type="' + REL + 'extended-properties" Target="docProps/app.xml"/></Relationships>';
+    f['xl/workbook.xml'] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="' + NS + '" xmlns:r="' + NSR + '"><workbookPr/><bookViews><workbookView activeTab="0"/></bookViews><sheets>' + sheets + '</sheets>' +
+      (noms ? '<definedNames>' + noms + '</definedNames>' : '') + '<calcPr calcId="191029"/></workbook>';
+    f['xl/_rels/workbook.xml.rels'] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + wbRels + '</Relationships>';
+    f['xl/styles.xml'] = stylesXml(brand);
+    var now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    f['docProps/core.xml'] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+      '<dc:title>' + esc(opts.titre || '') + '</dc:title><dc:creator>' + esc(opts.auteur || '') + '</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">' + now + '</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">' + now + '</dcterms:modified></cp:coreProperties>';
+    f['docProps/app.xml'] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Excel</Application></Properties>';
+    var CFB = XLSX.CFB, z = CFB.utils.cfb_new();
+    ['[Content_Types].xml', '_rels/.rels'].concat(Object.keys(f).filter(function(k) { return k !== '[Content_Types].xml' && k !== '_rels/.rels'; }))
+      .forEach(function(k) { CFB.utils.cfb_add(z, k, enc.encode(f[k])); });
+    return CFB.write(z, { fileType: 'zip', type: 'array', compression: true });
+  }
+  return { Feuille: Feuille, classeur: classeur, aref: aref, ref: ref, col: col };
+})();
+
+// ── Calculs du rapport ──
+function vrapStats(l) {
+  var gOn = veilleGuelteActive() && l.some(function(r) { var g = veilleNombre(r.guelte); return g !== null && isFinite(g); });
+  var px = function(r) { var p = veilleNombre(r.prix); return (p !== null && isFinite(p) && p > 0) ? p : null; };
+  var moy = function(t) { return t.length ? Math.round(t.reduce(function(a, b) { return a + b; }, 0) / t.length * 100) / 100 : null; };
+  var jour = function(r) { return String(r.date).slice(0, 10); };
+  var cle = function(r) { return veilleNorm(r.produit); };
+  // Produits (méta : dernière valeur connue)
+  var prod = {};
+  l.forEach(function(r) {
+    var k = cle(r); if (!k) return;
+    var p = prod[k] = prod[k] || { cle: k, nom: r.produit, marque: '', gamme: '', categorie: '', rel: [], ens: {} };
+    if (r.marque) p.marque = r.marque; if (r.gamme) p.gamme = r.gamme; if (r.categorie) p.categorie = r.categorie;
+    p.nom = r.produit || p.nom; p.rel.push(r);
+    if (r.enseigne) (p.ens[r.enseigne] = p.ens[r.enseigne] || []).push(r);
+  });
+  var evol = function(rel) {
+    // prix moyen du premier et du dernier jour relevé
+    var j = {};
+    rel.forEach(function(r) { var p = px(r); if (p !== null) (j[jour(r)] = j[jour(r)] || []).push(p); });
+    var d = Object.keys(j).sort();
+    if (!d.length) return null;
+    var a = moy(j[d[0]]), z = moy(j[d[d.length - 1]]);
+    return { d1: d[0], d2: d[d.length - 1], p1: a, p2: z, jours: d.length, v: d.length > 1 && a ? (z - a) / a : null };
+  };
+  var produits = Object.keys(prod).map(function(k) {
+    var p = prod[k], prix = p.rel.map(px).filter(function(x) { return x !== null; });
+    p.ev = evol(p.rel);
+    p.min = prix.length ? Math.min.apply(null, prix) : null; p.max = prix.length ? Math.max.apply(null, prix) : null; p.moy = moy(prix);
+    p.nbEns = Object.keys(p.ens).length;
+    var dg = p.rel.filter(function(r) { var g = veilleNombre(r.guelte); return g !== null && isFinite(g); });
+    p.guelte = dg.length ? veilleNombre(dg[dg.length - 1].guelte) : null;
+    // dernier prix par enseigne
+    p.dernier = {};
+    Object.keys(p.ens).forEach(function(e) {
+      var rr = p.ens[e].filter(function(r) { return px(r) !== null; });
+      if (!rr.length) return;
+      var dj = jour(rr[rr.length - 1]);
+      p.dernier[e] = moy(rr.filter(function(r) { return jour(r) === dj; }).map(px));
+    });
+    return p;
+  }).sort(function(a, b) { return (a.categorie + '|' + a.marque + '|' + a.gamme + '|' + a.nom).localeCompare(b.categorie + '|' + b.marque + '|' + b.gamme + '|' + b.nom); });
+  // Évolutions produit × enseigne (au moins deux jours de relevé)
+  var paires = [];
+  produits.forEach(function(p) {
+    Object.keys(p.ens).forEach(function(e) { var v = evol(p.ens[e]); if (v && v.v !== null) paires.push({ p: p, ens: e, ev: v }); });
+  });
+  var groupe = function(champ, vide) {
+    var g = {};
+    l.forEach(function(r) { var k = String(r[champ] || '').trim() || vide; (g[k] = g[k] || []).push(r); });
+    return g;
+  };
+  // Marques
+  var gm = groupe('marque', '(sans marque)');
+  var marques = Object.keys(gm).map(function(m) {
+    var rel = gm[m], prix = rel.map(px).filter(function(x) { return x !== null; });
+    var pp = paires.filter(function(x) { return (String(x.p.marque || '').trim() || '(sans marque)') === m; });
+    var unis = veilleUniq(rel.map(function(r) { return r.categorie; }));
+    var gu = rel.map(function(r) { return veilleNombre(r.guelte); }).filter(function(x) { return x !== null && isFinite(x); });
+    return { nom: m, univers: unis.join(', '), produits: veilleUniq(rel.map(function(r) { return cle(r); })).length, rel: rel.length, part: rel.length / l.length,
+      moy: moy(prix), min: prix.length ? Math.min.apply(null, prix) : null, max: prix.length ? Math.max.apply(null, prix) : null,
+      var: pp.length ? pp.reduce(function(a, x) { return a + x.ev.v; }, 0) / pp.length : null,
+      baisses: pp.filter(function(x) { return x.ev.v < 0; }).length, hausses: pp.filter(function(x) { return x.ev.v > 0; }).length, guelte: moy(gu) };
+  }).sort(function(a, b) { return b.rel - a.rel || a.nom.localeCompare(b.nom); });
+  // Univers
+  var gu2 = groupe('categorie', '(non classé)');
+  var univers = Object.keys(gu2).map(function(u) {
+    var rel = gu2[u];
+    return { nom: u, rel: rel.length, produits: veilleUniq(rel.map(cle)).length, marques: veilleUniq(rel.map(function(r) { return r.marque; })).length, moy: moy(rel.map(px).filter(function(x) { return x !== null; })) };
+  }).sort(function(a, b) { return b.rel - a.rel; });
+  // Enseignes : indice prix = dernier prix de l'enseigne / moyenne des derniers prix toutes enseignes (produits vus dans au moins 2 enseignes)
+  var ge = groupe('enseigne', '(sans enseigne)');
+  var moinsCher = {};
+  produits.forEach(function(p) {
+    var e = Object.keys(p.dernier); if (e.length < 2) return;
+    var mn = Math.min.apply(null, e.map(function(x) { return p.dernier[x]; }));
+    e.forEach(function(x) { if (p.dernier[x] === mn) moinsCher[x] = (moinsCher[x] || 0) + 1; });
+  });
+  var enseignes = Object.keys(ge).map(function(e) {
+    var rel = ge[e], prix = rel.map(px).filter(function(x) { return x !== null; }), ratios = [];
+    produits.forEach(function(p) {
+      var ee = Object.keys(p.dernier); if (ee.length < 2 || p.dernier[e] === undefined) return;
+      var m = ee.reduce(function(a, x) { return a + p.dernier[x]; }, 0) / ee.length;
+      if (m) ratios.push(p.dernier[e] / m);
+    });
+    return { nom: e, rel: rel.length, produits: veilleUniq(rel.map(cle)).length, auteurs: veilleUniq(rel.map(function(r) { return r.auteur; })).length, moy: moy(prix),
+      indice: ratios.length ? Math.round(ratios.reduce(function(a, b) { return a + b; }, 0) / ratios.length * 1000) / 10 : null, comparables: ratios.length,
+      moinsCher: moinsCher[e] || 0, dernier: new Date(rel[rel.length - 1].date) };
+  }).sort(function(a, b) { return b.rel - a.rel || a.nom.localeCompare(b.nom); });
+  // Activité
+  var ga = groupe('auteur', '(inconnu)');
+  var auteurs = Object.keys(ga).map(function(a) {
+    var rel = ga[a];
+    return { nom: a, secteur: veilleUniq(rel.map(function(r) { return r.secteur; })).join(', '), rel: rel.length, ens: veilleUniq(rel.map(function(r) { return r.enseigne; })).length,
+      produits: veilleUniq(rel.map(cle)).length, premier: new Date(rel[0].date), dernier: new Date(rel[rel.length - 1].date) };
+  }).sort(function(a, b) { return b.rel - a.rel || a.nom.localeCompare(b.nom); });
+  var gs = groupe('secteur', '(sans secteur)');
+  var secteurs = Object.keys(gs).map(function(s) {
+    var rel = gs[s];
+    return { nom: s, rel: rel.length, auteurs: veilleUniq(rel.map(function(r) { return r.auteur; })).length, ens: veilleUniq(rel.map(function(r) { return r.enseigne; })).length, produits: veilleUniq(rel.map(cle)).length };
+  }).sort(function(a, b) { return b.rel - a.rel; });
+  var mois = veilleUniq(l.map(function(r) { return veilleMois(r.date); })).sort();
+  var parMois = mois.map(function(m) {
+    var rel = l.filter(function(r) { return veilleMois(r.date) === m; });
+    return { m: m, lib: veilleMoisLib(m), rel: rel.length, produits: veilleUniq(rel.map(cle)).length, ens: veilleUniq(rel.map(function(r) { return r.enseigne; })).length, moy: moy(rel.map(px).filter(function(x) { return x !== null; })) };
+  });
+  return { l: l, gOn: gOn, produits: produits, paires: paires, marques: marques, univers: univers, enseignes: enseignes, auteurs: auteurs, secteurs: secteurs, mois: mois, parMois: parMois, px: px, moy: moy };
+}
+
+function vrapClasseur(l) {
+  var S = vrapStats(l), F = VXL.Feuille, A = VXL.aref, gOn = S.gOn;
+  var brand = (function() {
+    var c = '';
+    try { c = getComputedStyle(document.documentElement).getPropertyValue('--brand').trim(); } catch (e) {}
+    var m = /^#?([0-9a-f]{6})$/i.exec(c) || /^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c);
+    return m ? (m.length === 2 ? m[1] : m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toUpperCase() : 'CC0000';
+  })();
+  var nomAppli = (typeof P === 'function' && P('nom')) || 'Focus';
+  var auteur = (typeof currentAccount !== 'undefined' && currentAccount && currentAccount.name) || '';
+  var d1 = new Date(l[0].date), d2 = new Date(l[l.length - 1].date);
+  var frD = function(d) { return isNaN(d) ? '' : d.toLocaleDateString('fr-FR'); };
+  var periode = 'Période du ' + frD(_vexp.du ? new Date(_vexp.du + 'T00:00:00') : d1) + ' au ' + frD(_vexp.au ? new Date(_vexp.au + 'T00:00:00') : d2);
+  var filtres = [['secteur', 'Secteur'], ['enseigne', 'Enseigne'], ['categorie', 'Univers'], ['marque', 'Marque'], ['gamme', 'Gamme']]
+    .filter(function(k) { return _vexp[k[0]]; }).map(function(k) { return k[1] + ' : ' + _vexp[k[0]]; });
+  var pied = 'Veille concurrentielle · ' + nomAppli + ' · ' + periode.toLowerCase();
+  var feuilles = [];
+  var nouvelle = function(nom, cols, figer) { var f = new F(nom); f.cols = cols; f.figer = figer || 0; f.pied = pied; feuilles.push(f); return f; };
+  var top = function(t, n) { return t.slice(0, n); };
+
+  // ── Feuilles de données d'abord (les graphiques du rapport y renvoient), réordonnées à la fin ──
+  // Marques + univers
+  var fm = nouvelle('Marques', [26, 22, 10, 10, 11, 12, 12, 12, 13, 10, 10].concat(gOn ? [13] : []), 1);
+  var entM = ['Marque', 'Univers', 'Produits', 'Relevés', 'Part des relevés', 'Prix moyen', 'Prix mini', 'Prix maxi', 'Évolution moyenne', 'Baisses', 'Hausses'].concat(gOn ? ['Guelte moyenne'] : []);
+  fm.ligne(0, 0, entM, 'th'); fm.hauteurs[0] = 30;
+  S.marques.forEach(function(m, i) {
+    fm.ligne(i + 1, 0, [m.nom, m.univers, m.produits, m.rel, m.part, m.moy, m.min, m.max, m.var, m.baisses, m.hausses].concat(gOn ? [m.guelte] : []),
+      ['txt', 'txt', 'int', 'int', 'pct', 'eur', 'eur', 'eur', 'var', 'int', 'int', 'eur']);
+  });
+  var rT = S.marques.length + 1, prixTous = l.map(S.px).filter(function(x) { return x !== null; });
+  fm.ligne(rT, 0, ['Total', '', S.produits.length, l.length, 1, S.moy(prixTous), prixTous.length ? Math.min.apply(null, prixTous) : null, prixTous.length ? Math.max.apply(null, prixTous) : null,
+    S.paires.length ? S.paires.reduce(function(a, x) { return a + x.ev.v; }, 0) / S.paires.length : null,
+    S.paires.filter(function(x) { return x.ev.v < 0; }).length, S.paires.filter(function(x) { return x.ev.v > 0; }).length].concat(gOn ? [''] : []),
+    ['txtb', 'txtb', 'intb', 'intb', 'pctb', 'eurb', 'eurb', 'eurb', 'varb', 'intb', 'intb', 'txtb']);
+  fm.filtre = 'A1:' + VXL.ref(S.marques.length, entM.length - 1);
+  var rU = rT + 3;
+  fm.set(rU - 1, 0, 'Répartition par univers', 'sect'); fm.hauteurs[rU - 1] = 22;
+  fm.ligne(rU, 0, ['Univers', 'Relevés', 'Produits', 'Marques', 'Prix moyen'], 'th');
+  S.univers.forEach(function(u, i) { fm.ligne(rU + 1 + i, 0, [u.nom, u.rel, u.produits, u.marques, u.moy], ['txt', 'int', 'int', 'int', 'eur']); });
+  fm.set(rU + S.univers.length + 2, 0, 'Évolution moyenne : écart entre le premier et le dernier prix relevé d’un même produit dans une même enseigne, sur la période (moyenne des produits suivis au moins deux jours différents).', 'note');
+  fm.fusion(rU + S.univers.length + 2, 0, rU + S.univers.length + 2, 8); fm.hauteurs[rU + S.univers.length + 2] = 28;
+
+  // Enseignes
+  var fe = nouvelle('Enseignes', [24, 10, 10, 13, 12, 14, 14, 16, 14], 1);
+  fe.ligne(0, 0, ['Enseigne', 'Relevés', 'Produits', 'Contributeurs', 'Prix moyen', 'Indice prix (100 = moyenne)', 'Produits comparés', 'Fois la moins chère', 'Dernier relevé'], 'th'); fe.hauteurs[0] = 30;
+  S.enseignes.forEach(function(e, i) {
+    fe.ligne(i + 1, 0, [e.nom, e.rel, e.produits, e.auteurs, e.moy, e.indice, e.comparables, e.moinsCher, e.dernier], ['txt', 'int', 'int', 'int', 'eur', 'idx', 'int', 'int', 'date']);
+  });
+  fe.filtre = 'A1:' + VXL.ref(S.enseignes.length, 8);
+  fe.set(S.enseignes.length + 2, 0, 'Indice prix : pour chaque produit vu dans au moins deux enseignes, dernier prix de l’enseigne divisé par la moyenne des derniers prix de toutes les enseignes (× 100). Sous 100 : l’enseigne est en moyenne moins chère.', 'note');
+  fe.fusion(S.enseignes.length + 2, 0, S.enseignes.length + 2, 8); fe.hauteurs[S.enseignes.length + 2] = 28;
+
+  // Comparatif des prix par enseigne (dernier prix)
+  var ensC = S.enseignes.map(function(e) { return e.nom; }).filter(function(e) { return e !== '(sans enseigne)'; });
+  var fc = nouvelle('Comparatif prix', [14, 16, 16, 22].concat(ensC.map(function() { return 13; })).concat([12, 12, 11, 20]), 1);
+  fc.ligne(0, 0, ['Univers', 'Marque', 'Gamme', 'Produit / modèle'].concat(ensC).concat(['Prix mini', 'Prix maxi', 'Écart maxi', 'Le moins cher chez']), 'th'); fc.hauteurs[0] = 30;
+  var rC = 1;
+  S.produits.forEach(function(p) {
+    var e = Object.keys(p.dernier); if (!e.length) return;
+    var v = e.map(function(x) { return p.dernier[x]; }), mn = Math.min.apply(null, v), mx = Math.max.apply(null, v);
+    fc.ligne(rC, 0, [p.categorie, p.marque, p.gamme, p.nom], 'txt');
+    ensC.forEach(function(x, j) {
+      var pr = p.dernier[x];
+      fc.set(rC, 4 + j, pr === undefined ? '' : pr, pr === undefined ? 'txt' : (e.length > 1 && mn !== mx && pr === mn ? 'eurV' : (e.length > 1 && mn !== mx && pr === mx ? 'eurR' : 'eur')));
+    });
+    var c0 = 4 + ensC.length;
+    fc.ligne(rC, c0, [mn, mx, e.length > 1 && mn ? (mx - mn) / mn : null, e.length > 1 && mn !== mx ? e.filter(function(x) { return p.dernier[x] === mn; }).join(', ') : ''], ['eur', 'eur', 'pct', 'txt']);
+    rC++;
+  });
+  fc.filtre = 'A1:' + VXL.ref(Math.max(1, rC - 1), 7 + ensC.length);
+  fc.set(rC + 1, 0, 'Dernier prix relevé de chaque produit dans chaque enseigne sur la période. En vert : le moins cher ; en rouge : le plus cher.', 'note'); fc.fusion(rC + 1, 0, rC + 1, 7);
+
+  // Évolution par produit
+  var fp = nouvelle('Évolution produits', [14, 16, 16, 22, 9, 10, 12, 12, 12, 12, 12, 11, 12, 12, 12, 10].concat(gOn ? [13] : []), 1);
+  var entP = ['Univers', 'Marque', 'Gamme', 'Produit / modèle', 'Relevés', 'Enseignes', 'Premier relevé', 'Premier prix', 'Dernier relevé', 'Dernier prix', 'Écart', 'Écart %', 'Prix mini', 'Prix maxi', 'Prix moyen', 'Tendance'].concat(gOn ? ['Dernière guelte'] : []);
+  fp.ligne(0, 0, entP, 'th'); fp.hauteurs[0] = 30;
+  S.produits.forEach(function(p, i) {
+    var ev = p.ev || {}, v = ev.v;
+    fp.ligne(i + 1, 0, [p.categorie, p.marque, p.gamme, p.nom, p.rel.length, p.nbEns, ev.d1 ? new Date(ev.d1 + 'T12:00:00') : '', ev.p1, ev.d2 ? new Date(ev.d2 + 'T12:00:00') : '', ev.p2,
+      v === null || v === undefined ? null : Math.round((ev.p2 - ev.p1) * 100) / 100, v, p.min, p.max, p.moy, v === null || v === undefined ? '—' : (v > 0.0005 ? '▲ hausse' : (v < -0.0005 ? '▼ baisse' : '= stable'))].concat(gOn ? [p.guelte] : []),
+      ['txt', 'txt', 'txt', 'txt', 'int', 'int', 'date', 'eur', 'date', 'eur', 'varE', 'var', 'eur', 'eur', 'eur', v > 0.0005 ? 'hausse' : (v < -0.0005 ? 'baisse' : 'txt'), 'eur']);
+  });
+  fp.filtre = 'A1:' + VXL.ref(Math.max(1, S.produits.length), entP.length - 1);
+
+  // Prix par mois : graphique des produits les plus relevés + tableau détaillé produit × enseigne
+  var fmo = nouvelle('Prix par mois', [14, 16, 22, 18].concat(S.mois.map(function() { return 11; })), 0);
+  var topP = S.produits.slice().sort(function(a, b) { return b.rel.length - a.rel.length; }).filter(function(p) { return veilleParMois(p.rel.map(function(r) { var c = Object.assign({}, r); c.prix = S.px(r); return c; })).length; }).slice(0, 6);
+  var pmP = function(rel) { var o = {}; veilleParMois(rel.map(function(r) { var c = Object.assign({}, r); c.prix = S.px(r) || ''; return c; })).forEach(function(m) { o[m.m] = m.prix; }); return o; };
+  fmo.set(0, 0, 'Prix moyen par mois des produits les plus relevés (toutes enseignes)', 'sect'); fmo.hauteurs[0] = 22;
+  fmo.ligne(1, 0, ['Univers', 'Marque', 'Produit / modèle', ''].concat(S.mois.map(veilleMoisLib)), 'th');
+  topP.forEach(function(p, i) {
+    var o = pmP(p.rel);
+    fmo.ligne(2 + i, 0, [p.categorie, p.marque, p.nom + (p.gamme ? ' (' + p.gamme + ')' : ''), ''].concat(S.mois.map(function(m) { return o[m] === undefined ? '' : o[m]; })), ['txt', 'txt', 'txt', 'txt'].concat(S.mois.map(function() { return 'eur'; })));
+  });
+  var rD = 2 + topP.length + 1;
+  if (S.mois.length > 1 && topP.length) {
+    fmo.graphes.push({ type: 'line', titre: 'Évolution du prix moyen (€)', fmt: '#,##0', de: [rD, 0], a: [rD + 18, 4 + Math.max(4, S.mois.length)],
+      cats: { f: A('Prix par mois', 1, 4, 1, 3 + S.mois.length), v: S.mois.map(veilleMoisLib) },
+      series: topP.map(function(p, i) { var o = pmP(p.rel); return { nom: p.nom, f: A('Prix par mois', 2 + i, 4, 2 + i, 3 + S.mois.length), v: S.mois.map(function(m) { return o[m] === undefined ? null : o[m]; }) }; }) });
+    rD += 20;
+  }
+  fmo.set(rD, 0, 'Détail : prix moyen par mois, par produit et par enseigne', 'sect'); fmo.hauteurs[rD] = 22;
+  fmo.ligne(rD + 1, 0, ['Univers', 'Marque', 'Produit / modèle', 'Enseigne'].concat(S.mois.map(veilleMoisLib)), 'th');
+  var rM = rD + 2;
+  S.produits.forEach(function(p) {
+    Object.keys(p.ens).sort().forEach(function(e) {
+      var o = pmP(p.ens[e]);
+      fmo.ligne(rM++, 0, [p.categorie, p.marque, p.nom, e].concat(S.mois.map(function(m) { return o[m] === undefined ? '' : o[m]; })), ['txt', 'txt', 'txt', 'txt'].concat(S.mois.map(function() { return 'eur'; })));
+    });
+  });
+  if (rM > rD + 2) fmo.filtre = VXL.ref(rD + 1, 0) + ':' + VXL.ref(rM - 1, 3 + S.mois.length);
+
+  // Activité terrain
+  var fa = nouvelle('Activité', [24, 18, 10, 11, 10, 13, 13], 0);
+  fa.set(0, 0, 'Relevés par mois', 'sect'); fa.hauteurs[0] = 22;
+  fa.ligne(1, 0, ['Mois', 'Relevés', 'Produits', 'Enseignes', 'Prix moyen'], 'th');
+  S.parMois.forEach(function(m, i) { fa.ligne(2 + i, 0, [m.lib, m.rel, m.produits, m.ens, m.moy], ['txt', 'int', 'int', 'int', 'eur']); });
+  var rS = 2 + S.parMois.length + 2;
+  fa.set(rS, 0, 'Relevés par secteur', 'sect'); fa.hauteurs[rS] = 22;
+  fa.ligne(rS + 1, 0, ['Secteur', 'Relevés', 'Contributeurs', 'Enseignes', 'Produits'], 'th');
+  S.secteurs.forEach(function(s, i) { fa.ligne(rS + 2 + i, 0, [s.nom, s.rel, s.auteurs, s.ens, s.produits], ['txt', 'int', 'int', 'int', 'int']); });
+  var rA = rS + 2 + S.secteurs.length + 2;
+  fa.set(rA, 0, 'Relevés par contributeur', 'sect'); fa.hauteurs[rA] = 22;
+  fa.ligne(rA + 1, 0, ['Contributeur', 'Secteur', 'Relevés', 'Enseignes', 'Produits', 'Premier relevé', 'Dernier relevé'], 'th');
+  S.auteurs.forEach(function(a, i) { fa.ligne(rA + 2 + i, 0, [a.nom, a.secteur, a.rel, a.ens, a.produits, a.premier, a.dernier], ['txt', 'txt', 'int', 'int', 'int', 'date', 'date']); });
+  var nA = Math.min(12, S.auteurs.length);
+  if (nA) fa.graphes.push({ type: 'col', titre: 'Relevés par contributeur', de: [0, 8], a: [18, 16],
+    cats: { f: A('Activité', rA + 2, 0, rA + 1 + nA, 0), v: top(S.auteurs, nA).map(function(a) { return a.nom; }) },
+    series: [{ nom: 'Relevés', f: A('Activité', rA + 2, 2, rA + 1 + nA, 2), v: top(S.auteurs, nA).map(function(a) { return a.rel; }) }] });
+  if (S.secteurs.length > 1) fa.graphes.push({ type: 'doughnut', titre: 'Relevés par secteur', de: [20, 8], a: [38, 16],
+    cats: { f: A('Activité', rS + 2, 0, rS + 1 + S.secteurs.length, 0), v: S.secteurs.map(function(s) { return s.nom; }) },
+    series: [{ nom: 'Relevés', f: A('Activité', rS + 2, 1, rS + 1 + S.secteurs.length, 1), v: S.secteurs.map(function(s) { return s.rel; }) }] });
+
+  // Relevés (détail brut)
+  var avecMag = l.some(function(r) { return r.magasin; });
+  var entR = ['Date', 'Contributeur', 'Secteur', 'Univers', 'Marque', 'Gamme', 'Produit / modèle', 'Enseigne'].concat(avecMag ? ['Magasin'] : []).concat(['Prix']).concat(gOn ? ['Guelte'] : []).concat(['Commentaire']);
+  var fr2 = nouvelle('Relevés', entR.map(function(e) { return e === 'Date' ? 16 : (e === 'Commentaire' ? 45 : (e === 'Prix' || e === 'Guelte' ? 11 : 18)); }), 1);
+  fr2.ligne(0, 0, entR, 'th'); fr2.hauteurs[0] = 24;
+  l.slice().reverse().forEach(function(r, i) {
+    var v = [new Date(r.date), r.auteur || '', r.secteur || '', r.categorie || '', r.marque || '', r.gamme || '', r.produit || '', r.enseigne || ''].concat(avecMag ? [r.magasin || ''] : [])
+      .concat([S.px(r)]).concat(gOn ? [veilleNombre(r.guelte)] : []).concat([r.commentaire || '']);
+    fr2.ligne(i + 1, 0, v, v.map(function(x, j) { return j === 0 ? 'dt' : (entR[j] === 'Prix' || entR[j] === 'Guelte' ? 'eur' : (entR[j] === 'Commentaire' ? 'txtw' : 'txt')); }));
+  });
+  fr2.filtre = 'A1:' + VXL.ref(l.length, entR.length - 1);
+
+  // ── Rapport (page de garde + tableau de bord) ──
+  var fr = nouvelle('Rapport', [11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11], 0);
+  fr.sansGrille = true; fr.onglet = brand;
+  fr.set(0, 0, 'Veille concurrentielle — Rapport', 'titre'); fr.fusion(0, 0, 0, 11); fr.hauteurs[0] = 34;
+  fr.set(1, 0, periode + (filtres.length ? ' · ' + filtres.join(' · ') : ' · Tous secteurs, enseignes et marques'), 'sous'); fr.fusion(1, 0, 1, 11);
+  fr.set(2, 0, 'Édité le ' + new Date().toLocaleDateString('fr-FR') + (auteur ? ' par ' + auteur : '') + ' · ' + nomAppli, 'sous'); fr.fusion(2, 0, 2, 11);
+  var varMoy = S.paires.length ? S.paires.reduce(function(a, x) { return a + x.ev.v; }, 0) / S.paires.length : null;
+  var kpi = [[l.length, 'Relevés', 'kpiV'], [S.produits.length, 'Produits suivis', 'kpiV'], [S.enseignes.length, 'Enseignes', 'kpiV'],
+    [S.marques.length, 'Marques', 'kpiV'], [S.auteurs.length, 'Contributeurs', 'kpiV'], [varMoy === null ? '—' : varMoy, 'Évolution moyenne des prix' + (S.paires.length ? ' (' + S.paires.length + ' suivis)' : ''), 'kpiP']];
+  kpi.forEach(function(k, i) {
+    fr.set(4, i * 2, k[0], k[2]); fr.set(4, i * 2 + 1, '', k[2]); fr.fusion(4, i * 2, 4, i * 2 + 1);
+    fr.set(5, i * 2, k[1], 'kpiL'); fr.set(5, i * 2 + 1, '', 'kpiL'); fr.fusion(5, i * 2, 5, i * 2 + 1);
+  });
+  fr.hauteurs[4] = 36; fr.hauteurs[5] = 28;
+  // Faits marquants
+  fr.set(7, 0, 'Faits marquants', 'sect'); fr.hauteurs[7] = 22;
+  var tri = S.paires.slice().sort(function(a, b) { return a.ev.v - b.ev.v; });
+  var baisses = tri.filter(function(x) { return x.ev.v < 0; }).slice(0, 5), hausses = tri.filter(function(x) { return x.ev.v > 0; }).reverse().slice(0, 5);
+  var bloc = function(c0, titre, t, style) {
+    fr.set(8, c0, titre, style);
+    fr.ligne(9, c0, ['Produit', '', 'Enseigne', 'Avant', 'Après', 'Écart'], 'th'); fr.fusion(9, c0, 9, c0 + 1);
+    if (!t.length) { fr.set(10, c0, 'Aucune', 'note'); return; }
+    t.forEach(function(x, i) {
+      fr.ligne(10 + i, c0, [x.p.nom + (x.p.marque ? ' · ' + x.p.marque : ''), '', x.ens, x.ev.p1, x.ev.p2, x.ev.v], ['txt', 'txt', 'txt', 'eur', 'eur', 'var']);
+      fr.fusion(10 + i, c0, 10 + i, c0 + 1);
+    });
+  };
+  if (S.paires.length) {
+    bloc(0, '▼ Plus fortes baisses de prix', baisses, 'baisse');
+    bloc(6, '▲ Plus fortes hausses de prix', hausses, 'hausse');
+  } else {
+    fr.set(8, 0, 'Pas encore d’évolution mesurable : il faut au moins deux relevés d’un même produit, dans une même enseigne, à des dates différentes.', 'note');
+    fr.fusion(8, 0, 9, 11); fr.hauteurs[8] = 18;
+  }
+  var rp = 16;
+  var mieux = S.enseignes.filter(function(e) { return e.indice !== null; }).sort(function(a, b) { return a.indice - b.indice; });
+  var phrases = [];
+  if (S.marques[0]) phrases.push('Marque la plus relevée : ' + S.marques[0].nom + ' (' + S.marques[0].rel + ' relevés, ' + Math.round(S.marques[0].part * 100) + ' %).');
+  if (S.enseignes[0]) phrases.push('Enseigne la plus suivie : ' + S.enseignes[0].nom + ' (' + S.enseignes[0].rel + ' relevés).');
+  if (mieux.length > 1) phrases.push('Enseigne la moins chère en moyenne : ' + mieux[0].nom + ' (indice ' + String(mieux[0].indice).replace('.', ',') + ') ; la plus chère : ' + mieux[mieux.length - 1].nom + ' (indice ' + String(mieux[mieux.length - 1].indice).replace('.', ',') + ').');
+  if (S.paires.length) phrases.push(S.paires.filter(function(x) { return x.ev.v < 0; }).length + ' baisse(s) et ' + S.paires.filter(function(x) { return x.ev.v > 0; }).length + ' hausse(s) de prix sur ' + S.paires.length + ' produits suivis dans une même enseigne.');
+  phrases.forEach(function(t, i) { fr.set(rp + i, 0, '• ' + t, 'def'); fr.fusion(rp + i, 0, rp + i, 11); });
+  // Graphiques (données dans les feuilles Activité, Marques et Enseignes)
+  var rg = rp + phrases.length + 1;
+  fr.sauts = [rg];
+  fr.set(rg, 0, 'Graphiques', 'sect'); fr.hauteurs[rg] = 22; rg++;
+  var nM = Math.min(12, S.marques.length), nE = Math.min(12, S.enseignes.length), h = 15;
+  fr.graphes.push({ type: 'col', titre: 'Relevés par mois', de: [rg, 0], a: [rg + h, 6],
+    cats: { f: A('Activité', 2, 0, 1 + S.parMois.length, 0), v: S.parMois.map(function(m) { return m.lib; }) },
+    series: [{ nom: 'Relevés', f: A('Activité', 2, 1, 1 + S.parMois.length, 1), v: S.parMois.map(function(m) { return m.rel; }) }] });
+  fr.graphes.push({ type: 'doughnut', titre: 'Répartition des relevés par univers', de: [rg, 6], a: [rg + h, 12],
+    cats: { f: A('Marques', rU + 1, 0, rU + S.univers.length, 0), v: S.univers.map(function(u) { return u.nom; }) },
+    series: [{ nom: 'Relevés', f: A('Marques', rU + 1, 1, rU + S.univers.length, 1), v: S.univers.map(function(u) { return u.rel; }) }] });
+  fr.graphes.push({ type: 'col', titre: 'Prix moyen par marque (€)', fmt: '#,##0', de: [rg + h + 1, 0], a: [rg + 2 * h + 1, 6],
+    cats: { f: A('Marques', 1, 0, nM, 0), v: top(S.marques, nM).map(function(m) { return m.nom; }) },
+    series: [{ nom: 'Prix moyen', f: A('Marques', 1, 5, nM, 5), v: top(S.marques, nM).map(function(m) { return m.moy; }), couleur: '1F4E79' }] });
+  fr.graphes.push({ type: 'col', titre: 'Relevés par enseigne', de: [rg + h + 1, 6], a: [rg + 2 * h + 1, 12],
+    cats: { f: A('Enseignes', 1, 0, nE, 0), v: top(S.enseignes, nE).map(function(e) { return e.nom; }) },
+    series: [{ nom: 'Relevés', f: A('Enseignes', 1, 1, nE, 1), v: top(S.enseignes, nE).map(function(e) { return e.rel; }), couleur: '2E75B6' }] });
+  // Sommaire
+  var rs = rg + 2 * h + 3;
+  fr.sauts.push(rs);
+  fr.set(rs, 0, 'Contenu du classeur', 'sect'); fr.hauteurs[rs] = 22;
+  [['Marques', 'Statistiques par marque (prix moyen, mini, maxi, évolution, baisses et hausses) et répartition par univers'],
+   ['Enseignes', 'Statistiques par enseigne et indice de prix (100 = moyenne des enseignes)'],
+   ['Comparatif prix', 'Dernier prix de chaque produit dans chaque enseigne, le moins cher en vert'],
+   ['Évolution produits', 'Premier et dernier prix de chaque produit sur la période, écart et tendance'],
+   ['Prix par mois', 'Courbe des produits les plus relevés et prix moyen mensuel par produit et enseigne'],
+   ['Activité', 'Relevés par mois, par secteur et par contributeur'],
+   ['Relevés', 'Liste complète des relevés (filtrable)']].forEach(function(x, i) {
+    fr.set(rs + 1 + i, 0, x[0], 'txtb'); fr.set(rs + 1 + i, 1, '', 'txtb'); fr.fusion(rs + 1 + i, 0, rs + 1 + i, 1);
+    fr.set(rs + 1 + i, 2, x[1], 'txt'); for (var c = 3; c < 12; c++) fr.set(rs + 1 + i, c, '', 'txt'); fr.fusion(rs + 1 + i, 2, rs + 1 + i, 11);
+  });
+
+  var ordre = ['Rapport', 'Marques', 'Enseignes', 'Comparatif prix', 'Évolution produits', 'Prix par mois', 'Activité', 'Relevés'];
+  feuilles.sort(function(a, b) { return ordre.indexOf(a.nom) - ordre.indexOf(b.nom); });
+  return VXL.classeur(feuilles, { brand: brand, titre: 'Veille concurrentielle — ' + periode, auteur: auteur });
+}
+
+function vexpTelecharger() {
+  if (typeof XLSX === 'undefined' || !XLSX.CFB) { showToast('⏳ Module Excel en cours de chargement, réessayez dans un instant'); return; }
+  var l = vexpLignes();
+  if (!l.length) return;
+  var octets;
+  try { octets = vrapClasseur(l); }
+  catch (e) { console.error('Rapport veille', e); showToast('⚠️ Rapport complet impossible, export simple à la place'); vexpTelechargerSimple(); return; }
+  var d = new Date(), nom = 'Veille concurrentielle - ' + d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + '.xlsx';
+  var blob = new Blob([octets], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nom; a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  showToast('📥 Rapport Excel téléchargé (' + l.length + ' relevés)');
 }
 </script>
 <!-- ═══════ TUILES D'ACCUEIL PAR RÔLE (v19.36 beta) ═══════ -->
