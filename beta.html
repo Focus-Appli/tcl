@@ -16934,7 +16934,7 @@ new MutationObserver(function(muts) {
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
 </script>
-<!-- ═══════ VEILLE CONCURRENTIELLE (v19.42 beta) ═══════ -->
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.44 beta) ═══════ -->
 <script>
 (function() {
   // Écran créé ici : rien d'autre à ajouter dans le HTML
@@ -16946,7 +16946,7 @@ imgScanner(document.body);
     '<button class="btn-icon" aria-label="Actualiser" title="Actualiser" onclick="veilleCharger(true)" style="font-size:17px;margin-left:auto">&#128260;</button></div>' +
     '<div class="content" id="veille-zone"></div>';
   document.body.appendChild(ecran);
-  [['screen-veille-ref', 'Référentiel concurrents', 'vref-zone'], ['screen-veille-export', 'Export Excel de la veille', 'vexp-zone'], ['screen-veille-gestion', 'Gérer la veille', 'vges-zone']].forEach(function(e) {
+  [['screen-veille-ref', 'Référentiel concurrents', 'vref-zone'], ['screen-veille-export', 'Export Excel de la veille', 'vexp-zone'], ['screen-veille-gestion', 'Gérer la veille', 'vges-zone'], ['screen-veille-modif', 'Corriger un relevé', 'vmod-zone']].forEach(function(e) {
     var d = document.createElement('div');
     d.className = 'screen'; d.id = e[0];
     d.innerHTML = '<div class="topbar"><button class="topbar-back" aria-label="Retour" onclick="goTo(\'screen-veille\')">←</button>' +
@@ -17011,6 +17011,7 @@ imgScanner(document.body);
     if (id === 'screen-veille') renderVeille();
     if (id === 'screen-veille-ref') vrefOuvrir();
     if (id === 'screen-veille-export') vexpRendu();
+    if (id === 'screen-veille-modif') vmodRendu();
     if (id === 'screen-veille-gestion') { vgesRendu(); veilleCharger(true, vgesRendu); }
     if (id === 'screen-mgr-dashboard' || id === 'screen-cds-dashboard') veilleCharger(false);
   };
@@ -17393,6 +17394,7 @@ function veilleSupprimer(id) {
     if (res && res.status === 'ok') {
       var c = veilleCache(); c.releves = c.releves.filter(function(x) { return x.id !== id; }); veilleLocal(VEILLE_CLE, c);
       showToast('🗑️ Relevé supprimé'); veilleRafraichir();
+      if (document.getElementById('screen-veille-modif').classList.contains('active')) goTo('screen-veille');
     } else showToast('⚠️ ' + ((res && res.message) || 'Suppression impossible'));
   }).catch(function() { showToast('📵 Connexion nécessaire pour supprimer'); });
 }
@@ -17515,6 +17517,7 @@ function veilleDetailProduit(p) {
         (r.attente ? ' <span style="font-size:11px;color:var(--warning)">⏳ en attente d’envoi</span>' : '') + '</div>' +
       '<div style="font-size:11.5px;color:var(--dark-gray)">' + veilleDateCourte(r.date) + (ou ? ' · ' + eh(ou) : '') + (r.auteur ? ' · ' + eh(r.auteur) : '') + '</div>' +
       (r.commentaire ? '<div style="font-size:12px;margin-top:2px">' + eh(r.commentaire) + '</div>' : '') + '</div>' +
+      (veillePeutModifier(r) ? '<button class="btn-icon" title="Corriger" onclick="veilleModifierOuvrir(' + jsq(r.id) + ')" style="font-size:15px">✏️</button>' : '') +
       (veillePeutSupprimer(r) ? '<button class="btn-icon" title="Supprimer" onclick="veilleSupprimer(' + jsq(r.id) + ')" style="font-size:15px">🗑️</button>' : '') +
       '</div>';
   }).join('') + '</div>';
@@ -17900,7 +17903,11 @@ function vgesRendu() {
   // Enseignes : celles des PDV actifs + celles déjà relevées + celles exclues
   var ens = veilleUniq(getPDVList().filter(function(p) { return (p.statut || 'actif') === 'actif'; }).map(function(p) { return p.enseigne; })
     .concat(tous.map(function(r) { return r.enseigne; })).concat(ex)).sort(function(a, b) { return a.localeCompare(b); });
-  var h = '<div class="cc-card"><div class="cc-title">🏬 Enseignes relevées</div>' +
+  var h = '<div class="cc-card"><div class="cc-title">✏️ Corriger un relevé</div>' +
+    '<div class="cc-sub" style="margin-bottom:6px">Cherchez par produit, marque, gamme, enseigne ou auteur, puis touchez le relevé à corriger.</div>' +
+    '<input class="form-input" type="search" placeholder="🔍 Rechercher un relevé" value="' + eh(_vmod.q) + '" oninput="_vmod.q=this.value;vgesCorrListe()" style="margin-bottom:6px">' +
+    '<div id="vges-corr"></div></div>';
+  h += '<div class="cc-card"><div class="cc-title">🏬 Enseignes relevées</div>' +
     '<div class="cc-sub" style="margin-bottom:6px">Décochez une enseigne pour la retirer du choix à la saisie.</div>' +
     (ens.length ? ens.map(function(e) {
       var on = ex.indexOf(e) === -1;
@@ -17950,6 +17957,84 @@ function vgesRendu() {
   sansMarque.forEach(function(p) { h += '<div style="border-top:1px solid var(--beige)">' + ligneProduit(p, 0) + '</div>'; });
   if (!ordre.length && !sansMarque.length) h += '<div class="cc-vide">Rien pour l’instant</div>';
   z.innerHTML = h + '</div>';
+  vgesCorrListe();
+}
+
+// ═══ v19.44 : correction d'un relevé par un manager ou un admin ═══
+var _vmod = { id: '', q: '' };
+function veillePeutModifier(r) { return !!currentAccount && veilleGereRef() && r && !r.attente; }
+function veilleModifierOuvrir(id) { _vmod.id = id; goTo('screen-veille-modif'); }
+function vmodRendu() {
+  var z = document.getElementById('vmod-zone');
+  if (!z) return;
+  var r = veilleTous().filter(function(x) { return x.id === _vmod.id; })[0];
+  if (!r || !veillePeutModifier(r)) { z.innerHTML = '<div class="cc-vide">Relevé introuvable</div>'; return; }
+  var tous = veilleTous();
+  var liste = function(id, champ) {
+    return '<datalist id="' + id + '">' + veilleUniq(tous.map(function(x) { return x[champ]; })).sort(function(a, b) { return a.localeCompare(b); })
+      .map(function(v) { return '<option value="' + eh(v) + '">'; }).join('') + '</datalist>';
+  };
+  var champ = function(id, lbl, val, attrs) {
+    return '<div class="form-group mb-12"><label class="form-label">' + lbl + '</label><input class="form-input" id="' + id + '" value="' + eh(val === null || val === undefined ? '' : val) + '" ' + (attrs || '') + '></div>';
+  };
+  var d = new Date(r.date), jour = isNaN(d) ? '' : d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  var num = function(v) { var n = veilleNombre(v); return n === null || isNaN(n) ? '' : String(n).replace('.', ','); };
+  z.innerHTML = '<div class="cc-card"><div class="cc-title">✏️ Corriger le relevé</div>' +
+    '<div class="cc-sub" style="margin-bottom:10px">Saisi par ' + eh(r.auteur || '—') + ' le ' + veilleDateCourte(r.date) + '. L’auteur reste le même ; la correction est tracée.</div>' +
+    champ('vmod-date', 'Date du relevé', jour, 'type="date"') +
+    champ('vmod-categorie', 'Univers', r.categorie, 'list="vmod-l-cat" autocomplete="off"') +
+    champ('vmod-marque', 'Marque', r.marque, 'list="vmod-l-mar" autocomplete="off"') +
+    champ('vmod-gamme', 'Gamme', r.gamme, 'list="vmod-l-gam" autocomplete="off"') +
+    champ('vmod-produit', 'Produit / modèle *', r.produit, 'list="vmod-l-pro" autocomplete="off"') +
+    champ('vmod-enseigne', 'Enseigne', r.enseigne, 'list="vmod-l-ens" autocomplete="off"') +
+    champ('vmod-prix', 'Prix (€) *', num(r.prix), 'inputmode="decimal"') +
+    (veilleGuelteActive() ? champ('vmod-guelte', 'Guelte (€)', num(r.guelte), 'inputmode="decimal"') : '') +
+    '<div class="form-group mb-12"><label class="form-label">Commentaire</label><textarea class="form-input" id="vmod-commentaire" rows="2">' + eh(r.commentaire || '') + '</textarea></div>' +
+    liste('vmod-l-cat', 'categorie') + liste('vmod-l-mar', 'marque') + liste('vmod-l-gam', 'gamme') + liste('vmod-l-pro', 'produit') + liste('vmod-l-ens', 'enseigne') +
+    '<button class="btn btn-primary mb-8" id="vmod-ok" onclick="vmodEnregistrer(this)">💾 Enregistrer la correction</button>' +
+    '<button class="btn btn-secondary mb-8" onclick="history.length > 1 ? history.back() : goTo(\'screen-veille\')">Annuler</button>' +
+    '<button class="btn btn-ghost" style="color:var(--brand)" onclick="veilleSupprimer(' + jsq(r.id) + ')">🗑️ Supprimer ce relevé</button></div>';
+}
+function vmodEnregistrer(btn) {
+  var r = veilleTous().filter(function(x) { return x.id === _vmod.id; })[0];
+  if (!r) return;
+  var prix = veilleNombre(veilleVal('vmod-prix')), g = document.getElementById('vmod-guelte') ? veilleNombre(veilleVal('vmod-guelte')) : veilleNombre(r.guelte);
+  if (!veilleVal('vmod-produit')) { showToast('⚠️ Indiquez le produit'); return; }
+  if (prix === null || isNaN(prix) || prix <= 0) { showToast('⚠️ Prix invalide'); return; }
+  if (g !== null && isNaN(g)) { showToast('⚠️ Guelte invalide'); return; }
+  var jour = veilleVal('vmod-date'), date = r.date;
+  if (jour && jour !== String(r.date).slice(0, 10)) { var d = new Date(jour + 'T12:00:00'); if (!isNaN(d)) date = d.toISOString(); }
+  var nv = Object.assign({}, r, { date: date, categorie: veilleVal('vmod-categorie'), marque: veilleVal('vmod-marque'), gamme: veilleVal('vmod-gamme'),
+    produit: veilleVal('vmod-produit'), enseigne: veilleVal('vmod-enseigne'), prix: prix, guelte: g === null ? '' : g, commentaire: veilleVal('vmod-commentaire') });
+  delete nv.attente;
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Enregistrement…'; }
+  var fin = function() { if (btn) { btn.disabled = false; btn.textContent = '💾 Enregistrer la correction'; } };
+  apiPostJSON({ action: 'veilleModifier', releve: nv }).then(function(res) {
+    fin();
+    if (res && res.status === 'ok' && res.releve) {
+      var c = veilleCache();
+      c.releves = c.releves.map(function(x) { return x.id === nv.id ? Object.assign({}, x, res.releve) : x; });
+      veilleLocal(VEILLE_CLE, c);
+      showToast('✅ Relevé corrigé');
+      _veille.produit = veilleNorm(res.releve.produit);
+      goTo('screen-veille');
+    } else if (res && res.status === 'ok') showToast('⚠️ Mettez à jour l’Apps Script (Focus_veille v19.44) pour corriger les relevés');
+    else showToast('⚠️ ' + ((res && res.message) || 'Correction impossible'));
+  }).catch(function() { fin(); showToast('📵 Connexion nécessaire pour corriger'); });
+}
+// Recherche d'un relevé à corriger (écran « Gérer la veille »)
+function vgesCorrListe() {
+  var z = document.getElementById('vges-corr');
+  if (!z) return;
+  var q = veilleNorm(_vmod.q), l = veilleTous().filter(function(r) { return !r.attente; }).slice().reverse();
+  if (q) l = l.filter(function(r) { return veilleNorm([r.produit, r.marque, r.gamme, r.categorie, r.enseigne, r.auteur, r.commentaire].join(' ')).indexOf(q) > -1; });
+  var n = l.length;
+  z.innerHTML = (n ? l.slice(0, 30).map(function(r) {
+    return '<div onclick="veilleModifierOuvrir(' + jsq(r.id) + ')" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--beige);font-size:12.5px;cursor:pointer">' +
+      '<div style="flex:1;min-width:0"><div><b>' + eh(r.produit || '—') + '</b> · ' + veilleEuro(r.prix) + '</div>' +
+      '<div style="font-size:11.5px;color:var(--dark-gray)">' + eh([r.categorie, r.marque, r.gamme].filter(Boolean).join(' › ')) + ' · ' + eh(r.enseigne || '') + ' · ' + veilleDateCourte(r.date) + (r.auteur ? ' · ' + eh(r.auteur) : '') + '</div></div>' +
+      '<span style="font-size:15px">✏️</span></div>';
+  }).join('') + (n > 30 ? '<div class="cc-sub" style="margin-top:6px">' + (n - 30) + ' autre(s) : précisez la recherche</div>' : '') : '<div class="cc-vide">Aucun relevé trouvé</div>');
 }
 
 // ── Export Excel ────────────────────────────────────────────────────
