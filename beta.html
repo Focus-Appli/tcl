@@ -18868,5 +18868,474 @@ function trRetablir() {
   trCharger(_tr.role);
 }
 </script>
+<!-- ═══════ CENTRE DE CONFIGURATION (v19.45 beta) ═══════ -->
+<style>
+  .cfg-tabs { display:flex; gap:6px; overflow-x:auto; padding:2px 0 10px; margin-bottom:6px; position:sticky; top:0; z-index:5; background:var(--light-gray, #F4F3EF); -webkit-overflow-scrolling:touch; }
+  .cfg-tab { flex-shrink:0; border:1px solid var(--beige); background:var(--white); color:var(--charcoal); border-radius:20px; padding:8px 13px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
+  .cfg-tab.on { background:var(--brand); border-color:var(--brand); color:#fff; }
+  .cfg-carte { background:var(--white); border:1px solid var(--beige); border-radius:14px; margin-bottom:10px; overflow:hidden; }
+  .cfg-ligne { display:flex; align-items:center; gap:12px; padding:12px 14px; cursor:pointer; }
+  .cfg-ligne + .cfg-ligne { border-top:1px solid var(--light-gray, #eee); }
+  .cfg-ic { font-size:22px; width:30px; text-align:center; flex-shrink:0; }
+  .cfg-corps { flex:1; min-width:0; }
+  .cfg-titre { font-size:14.5px; font-weight:600; }
+  .cfg-sous { font-size:12px; color:var(--dark-gray); margin-top:2px; line-height:1.4; }
+  .cfg-detail { padding:4px 14px 14px; border-top:1px solid var(--light-gray, #eee); background:rgba(0,0,0,0.015); }
+  .cfg-aide { font-size:12.5px; color:var(--dark-gray); line-height:1.5; margin:0 0 12px; }
+  .cfg-sw { position:relative; width:48px; height:28px; flex-shrink:0; display:inline-block; }
+  .cfg-sw input { opacity:0; width:0; height:0; position:absolute; }
+  .cfg-sw span { position:absolute; inset:0; background:#C9C9CE; border-radius:28px; transition:0.2s; cursor:pointer; }
+  .cfg-sw span::before { content:''; position:absolute; width:22px; height:22px; left:3px; top:3px; background:#fff; border-radius:50%; transition:0.2s; box-shadow:0 1px 3px rgba(0,0,0,0.25); }
+  .cfg-sw input:checked + span { background:#34A853; }
+  .cfg-sw input:checked + span::before { transform:translateX(20px); }
+  .cfg-sw input:disabled + span { opacity:0.4; cursor:default; }
+  .cfg-chip { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--beige); background:var(--white); border-radius:16px; padding:6px 11px; font-size:12.5px; margin:0 6px 6px 0; cursor:pointer; }
+  .cfg-chip.on { background:#E8F5E9; border-color:#34A853; color:#1B5E20; font-weight:600; }
+  .cfg-chip.off { opacity:0.45; cursor:not-allowed; }
+  .cfg-mini { width:40px; height:40px; border-radius:11px; display:flex; align-items:center; justify-content:center; color:#fff; font-size:20px; flex-shrink:0; }
+  .cfg-apercu { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+  .cfg-apercu div.t { border-radius:12px; min-height:62px; color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; padding:6px 3px; text-align:center; font-size:10.5px; font-weight:600; line-height:1.15; }
+  .cfg-apercu div.t b { font-size:19px; font-weight:400; }
+  .cfg-emojis { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+  .cfg-emojis button { border:1px solid var(--beige); background:var(--white); border-radius:8px; font-size:18px; width:36px; height:36px; cursor:pointer; padding:0; }
+  .cfg-teintes { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; }
+  .cfg-teintes button { width:30px; height:30px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px var(--beige); cursor:pointer; padding:0; }
+  .cfg-etat { font-size:12px; font-weight:600; padding:4px 10px; border-radius:12px; background:#E8F5E9; color:#1B5E20; white-space:nowrap; }
+  .cfg-etat.envoi { background:#FFF8E1; color:#8D6E00; }
+  .cfg-etat.local { background:#FDECEA; color:#B3261E; }
+</style>
+<script>
+// Écran unique « Configuration » (manager) : modules on/off et leurs réglages,
+// chaque tuile (nom, icône, couleur, rôles, visible ou non), blocs de l'accueil,
+// textes de l'appli, accès. Enregistrement automatique à chaque changement.
+// Tout est stocké dans les paramètres client (onglet Parametres, via saveTable) :
+//   tuilesConfig   JSON { cle: { l: nom, i: icône, c: '#couleur', off: 1, a: { role: date d'ajout } } }
+//   accueilMasques liste des blocs masqués de l'accueil (recherche, messages, …)
+//   persoAccueil   oui / non : chacun peut personnaliser son accueil
+//   accueilRoles   (existant, v19.36) tuiles par rôle
+// Aucun changement Apps Script.
+(function() {
+  var ecran = document.createElement('div');
+  ecran.className = 'screen';
+  ecran.id = 'screen-config';
+  ecran.innerHTML = '<div class="topbar"><button class="topbar-back" aria-label="Retour" onclick="goTo(\'screen-admin\')">←</button>' +
+    '<span class="topbar-title">Configuration</span><span id="cfg-etat"></span></div><div class="content" id="cfg-zone"></div>';
+  document.body.appendChild(ecran);
+
+  PARAM_DEFAUTS.persoAccueil = 'oui';
+  PARAM_DEFS.push({ k: 'persoAccueil', lbl: 'Chacun peut personnaliser son accueil', g: 'Accueil', type: 'bool', aide: 'oui ou non. Non = tout le monde garde l’accueil réglé pour son rôle' });
+  PARAM_DEFS.push({ k: 'accueilMasques', lbl: 'Blocs masqués de l’accueil', g: 'Accueil', aide: 'Codes séparés par des virgules : ' + Object.keys(CFG_BLOCS_CODES()).join(', ') });
+
+  // Administration : bloc « Configuration » en tête (manager)
+  var _ba = blocsAdmin;
+  blocsAdmin = function() {
+    var b = _ba.apply(this, arguments);
+    if (hasRole('manager')) b.unshift({ titre: 'Configuration', ic: '⚙️', items: [
+      { ic: '🎛️', lbl: 'Configurer l’application', go: "goTo('screen-config')", s: 'Modules, tuiles, accueil, textes : tout se règle ici' }
+    ] });
+    return b;
+  };
+  var _ose = onScreenEnter;
+  onScreenEnter = function(id) { _ose(id); if (id === 'screen-config') cfgOuvrir(); };
+
+  // Menu ☰ : raccourci Configuration (manager), « Personnaliser l'accueil » masqué si interdit
+  var _omm = openMgrMenu;
+  openMgrMenu = function() {
+    _omm.apply(this, arguments);
+    var ov = document.getElementById('mgr-nav-overlay'); if (!ov) return;
+    if (!cfgPersoPermise()) [].forEach.call(ov.querySelectorAll('[onclick*="ouvrirPersoTuiles"]'), function(el) { el.remove(); });
+    if (hasRole('manager')) {
+      var adm = ov.querySelector('[onclick*="screen-admin"]');
+      if (adm) adm.insertAdjacentHTML('afterend', '<div onclick="document.getElementById(\'mgr-nav-overlay\').remove();goTo(\'screen-config\')" style="padding:14px 20px;cursor:pointer;display:flex;align-items:center;gap:12px;font-size:14px">' +
+        '<span style="font-size:18px;width:22px;text-align:center">🎛️</span><span>Configuration</span></div>');
+    }
+  };
+  var _opt = ouvrirPersoTuiles;
+  ouvrirPersoTuiles = function() {
+    if (!cfgPersoPermise()) { infoModal('La personnalisation de l’accueil a été désactivée par le manager.'); return; }
+    return _opt.apply(this, arguments);
+  };
+
+  // Tuile masquée par le manager → absente pour tout le monde
+  var _ta = tuileAutorisee;
+  tuileAutorisee = function(t) {
+    var c = cfgTuilesCfg()[t.k];
+    if (c && c.off) return false;
+    return _ta.apply(this, arguments);
+  };
+  // Accueil : tuile ajoutée à un rôle → apparaît une fois chez chacun ; perso interdite → accueil du rôle
+  var _tc = tuilesChoisies;
+  tuilesChoisies = function() {
+    try { cfgPousserAjouts(); } catch (e) {}
+    if (!cfgPersoPermise()) {
+      var dispo = {};
+      TUILES.forEach(function(t) { if (tuileAutorisee(t)) dispo[t.k] = t; });
+      return tuilesParDefaut().filter(function(k) { return dispo[k]; }).map(function(k) { return dispo[k]; });
+    }
+    return _tc.apply(this, arguments);
+  };
+
+  // Appliqué après chaque chargement de données
+  var _acc = appliquerConfigClient;
+  appliquerConfigClient = function() {
+    _acc.apply(this, arguments);
+    try { cfgAppliquer(); } catch (e) {}
+  };
+  // Personnalisation (logo, couleur…) enregistrée depuis la fenêtre → l'écran se met à jour
+  var _em = enregistrerMarque;
+  enregistrerMarque = function() {
+    _em.apply(this, arguments);
+    var a = document.querySelector('.screen.active');
+    if (a && a.id === 'screen-config') cfgRendu();
+  };
+
+  try { cfgAppliquer(); renderHomeRoleCards(); } catch (e) {}
+})();
+
+// ── Données ─────────────────────────────────────────────────────────
+function CFG_BLOCS_CODES() {
+  return {
+    recherche:  { lbl: 'Barre de recherche', ic: '🔍', sel: '#rg-wrap', s: 'Rechercher un magasin, une promo, une formation' },
+    messages:   { lbl: 'Messages et rappels', ic: '📣', sel: '#rappels-wrap', s: 'Bandeaux des messages à l’équipe' },
+    alertes:    { lbl: 'Alertes promos non conformes', ic: '⚠️', sel: '#conf-alertes-wrap', s: 'Manager, admin, référent' },
+    magasins:   { lbl: 'Encart « Mes magasins »', ic: '🏪', sel: '#home-mes-magasins', s: 'Sous les tuiles' },
+    offres:     { lbl: 'Encart « ' + P('libOffresAccueil') + ' »', ic: '🔥', sel: '#home-offres-ito', s: 'Sous les tuiles' },
+    formations: { lbl: 'Encart « Formations »', ic: '📚', sel: '#home-formations', s: 'Sous les tuiles' },
+    classement: { lbl: 'Classement du mois', ic: '🏆', sel: '#home-ranking,#home-ranking-titre', s: 'En bas de l’accueil' }
+  };
+}
+// Réglages de chaque module (groupes de PARAM_DEFS) et écran où le compléter
+var CFG_MOD_GROUPES = { offres: ['Offres'], promos: ['Promos'], plv: ['PLV'], quiz: ['Formateur'], anomalies: ['Anomalies'], veille: ['Veille'] };
+var CFG_MOD_ECRANS = {
+  quiz: ['📝 Questionnaires', "goTo('screen-manager')"], rapports: ['📋 Modèles de rapports', "goTo('screen-templates')"],
+  formations: ['🎓 Formations et catégories', "goTo('screen-formations')"], promos: ['🗂️ Catégories de promos', "goTo('screen-manage-categories')"],
+  offres: ['🔥 Éditer les offres et enseignes', "goTo('screen-edit-offres')"], plv: ['📦 Gestion PLV', "goTo('screen-plv-admin')"],
+  magasins: ['📍 Points de vente', "goTo('screen-manage-pdv')"], outils: ['🔗 Liens des outils', "ouvrirListeConfig('outils')"],
+  tableurs: ['📑 Liste des tableurs', "ouvrirListeConfig('tableurs')"], veille: ['⚙️ Référentiel concurrents', "goTo('screen-veille-ref')"],
+  jeu: ['🎯 Jeu de la semaine', "goTo('screen-jeu')"], live: ['⚡ Quiz live', "goTo('screen-live')"]
+};
+var CFG_EMOJIS = ['📝','📊','📄','🏪','🎁','🎓','🏷️','🛒','📋','⭐','🚩','🔗','📑','🔄','🎯','⚡','🔍','📣','💡','📦','🧾','📅','🏆','💬','📸','🛍️','📈','🧭'];
+var CFG_TEINTES = ['#E2453F','#F08A6C','#E7A33C','#2F9A7A','#2E8B57','#3E7CB1','#5B6CC2','#7A5BA8','#6D3FD1','#C9364F','#8A6D3B','#4A5060','#6B7685'];
+
+function cfgJson(k) { var o = {}; try { o = JSON.parse(P(k) || '{}') || {}; } catch (e) { o = {}; } return (o && typeof o === 'object') ? o : {}; }
+function cfgTuilesCfg() { return cfgJson('tuilesConfig'); }
+function cfgPersoPermise() { return hasRole('manager') || enBool(P('persoAccueil'), true); }
+function cfgDefaut(k) { return (APP.parametres && APP.parametres[k]) || PARAM_DEFAUTS[k] || ''; }
+
+// Tuiles : nom, icône, couleur posés sur TUILES (valeurs d'origine gardées dans t._o)
+function cfgAppliquer() {
+  var tc = cfgTuilesCfg();
+  TUILES.forEach(function(t) {
+    if (!t._o) t._o = { ic: t.ic, lbl: t.lbl, c: (t.c || []).slice(), lib: t.lib };
+    t.ic = t._o.ic; t.lbl = t._o.lbl; t.c = t._o.c.slice();
+    if (t._o.lib) t.lib = t._o.lib; else delete t.lib;
+    var c = tc[t.k]; if (!c) return;
+    if (c.l) { t.lbl = escHtml(c.l); delete t.lib; }
+    if (c.i) t.ic = escHtml(c.i);
+    var rgb = c.c && hexVersRgb(c.c);
+    if (rgb) t.c = [c.c, nuance(rgb, -0.35)];
+  });
+  // Blocs masqués de l'accueil (CSS : résiste aux écrans qui les ré-affichent)
+  var st = document.getElementById('cfg-accueil-style');
+  if (!st) { st = document.createElement('style'); st.id = 'cfg-accueil-style'; document.head.appendChild(st); }
+  var codes = CFG_BLOCS_CODES();
+  st.textContent = PL('accueilMasques').filter(function(m) { return codes[m]; }).map(function(m) {
+    return codes[m].sel.split(',').map(function(s) { return '#screen-home ' + s; }).join(',') + '{display:none !important}';
+  }).join('\n');
+}
+// Une tuile que le manager vient d'ajouter à un rôle s'ajoute aussi aux accueils déjà personnalisés
+function cfgPousserAjouts() {
+  if (!currentAccount) return;
+  var tc = cfgTuilesCfg(), roles = currentAccount.roles || [], cle = clePersoTuiles(), liste = null;
+  try { liste = JSON.parse(localStorage.getItem(cle) || 'null'); } catch (e) {}
+  if (!Array.isArray(liste)) return;
+  var change = false;
+  Object.keys(tc).forEach(function(k) {
+    var a = tc[k] && tc[k].a; if (!a) return;
+    var d = 0; roles.forEach(function(r) { if (a[r] > d) d = a[r]; });
+    if (!d) return;
+    var vu = PFX + 'cfg_vu_' + currentAccount.id + '_' + k;
+    if (Number(localStorage.getItem(vu) || 0) >= d) return;
+    if (liste.indexOf(k) === -1) { liste.push(k); change = true; }
+    localStorage.setItem(vu, String(d));
+  });
+  if (change) localStorage.setItem(cle, JSON.stringify(liste));
+}
+
+// ── Enregistrement automatique ─────────────────────────────────────
+var _cfg = { onglet: 'modules', ouvert: '', role: 'cds', minuteur: null, etat: '' };
+function cfgEcrire(modif) {
+  if (!hasRole('manager')) return;
+  var p = Object.assign({}, db.parametres || {});
+  modif(p);
+  db.parametres = p;
+  saveDB();
+  appliquerConfigClient();
+  try { renderHomeRoleCards(); } catch (e) {}
+  cfgEtat('envoi');
+  clearTimeout(_cfg.minuteur);
+  _cfg.minuteur = setTimeout(function() {
+    envoyerParametres().then(function(ok) { cfgEtat(ok ? 'ok' : 'local'); });
+  }, 900);
+}
+function cfgEtat(e) {
+  _cfg.etat = e;
+  var el = document.getElementById('cfg-etat'); if (!el) return;
+  el.innerHTML = e === 'ok' ? '<span class="cfg-etat">✓ Enregistré</span>' : e === 'envoi' ? '<span class="cfg-etat envoi">⏳ Envoi…</span>' :
+    e === 'local' ? '<span class="cfg-etat local" onclick="cfgEcrire(function(){})" style="cursor:pointer">⚠️ Sur ce téléphone · réessayer</span>' : '';
+}
+function cfgSet(k, v) {
+  v = String(v == null ? '' : v).trim();
+  cfgEcrire(function(p) { if (v && v !== cfgDefaut(k)) p[k] = v; else delete p[k]; });
+}
+function cfgSetBool(k, on) { cfgSet(k, on ? 'oui' : 'non'); cfgRendu(); }
+function cfgSetTexte(k, el) {
+  var v = el.value.trim();
+  if (k === 'emailAnomalies' && v && v.split(/[,;\s]+/).filter(Boolean).some(function(x) { return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); })) { showToast('❌ Adresse mail invalide'); return; }
+  if (k === 'couleur' && v && !hexVersRgb(v)) { showToast('❌ Couleur invalide (format #RRGGBB)'); return; }
+  cfgSet(k, v);
+}
+function cfgSetModule(m, on) {
+  cfgEcrire(function(p) {
+    var off = enListe(p.modulesInactifs || '').filter(function(x) { return x !== m; });
+    if (!on) off.push(m);
+    if (off.length) p.modulesInactifs = off.join(', '); else delete p.modulesInactifs;
+  });
+  var mod = MODULES.filter(function(x) { return x.k === m; })[0];
+  showToast((on ? '✅ ' : '🚫 ') + (mod ? mod.lbl : m) + (on ? ' activé' : ' désactivé pour tout le monde'));
+  cfgRendu();
+}
+function cfgSetBloc(code, visible) {
+  cfgEcrire(function(p) {
+    var l = enListe(p.accueilMasques || '').filter(function(x) { return x !== code; });
+    if (!visible) l.push(code);
+    if (l.length) p.accueilMasques = l.join(', '); else delete p.accueilMasques;
+  });
+  cfgRendu();
+}
+function cfgTuile(k, champ, v) {
+  cfgEcrire(function(p) {
+    var tc = {}; try { tc = JSON.parse(p.tuilesConfig || '{}') || {}; } catch (e) {}
+    var c = tc[k] || {};
+    if (v === '' || v === null || v === undefined || v === false) delete c[champ]; else c[champ] = v;
+    if (Object.keys(c).length) tc[k] = c; else delete tc[k];
+    if (Object.keys(tc).length) p.tuilesConfig = JSON.stringify(tc); else delete p.tuilesConfig;
+  });
+  cfgRendu();
+}
+function cfgTuileRetablir(k) {
+  cfgEcrire(function(p) {
+    var tc = {}; try { tc = JSON.parse(p.tuilesConfig || '{}') || {}; } catch (e) {}
+    var a = tc[k] && tc[k].a;
+    if (a) tc[k] = { a: a }; else delete tc[k];
+    if (Object.keys(tc).length) p.tuilesConfig = JSON.stringify(tc); else delete p.tuilesConfig;
+  });
+  showToast('↺ Tuile remise d’origine');
+  cfgRendu();
+}
+// Tuiles d'un rôle (réglage « accueilRoles » ou accueil d'origine)
+function cfgListeRole(r) { var c = accueilRoles()[r]; return c ? c.t.slice() : trDefautRole(r); }
+function cfgRoleTuile(r, k) {
+  if (trTuilesDuRole(r).map(function(t) { return t.k; }).indexOf(k) === -1) {
+    infoModal('Ce rôle n’a pas accès à cette fonction.\nDonnez-lui l’accès dans Administration › Rôles et accès.');
+    return;
+  }
+  var ajout = cfgListeRole(r).indexOf(k) === -1;
+  cfgEcrire(function(p) {
+    var cfg = {}; try { cfg = JSON.parse(p.accueilRoles || '{}') || {}; } catch (e) {}
+    var c = cfg[r] && Array.isArray(cfg[r].t) ? cfg[r] : { t: trDefautRole(r), v: 0 };
+    c.t = c.t.filter(function(x) { return x !== k; });
+    if (ajout) c.t.push(k);
+    cfg[r] = c;
+    p.accueilRoles = JSON.stringify(cfg);
+    if (ajout) {
+      var tc = {}; try { tc = JSON.parse(p.tuilesConfig || '{}') || {}; } catch (e) {}
+      tc[k] = tc[k] || {}; tc[k].a = tc[k].a || {}; tc[k].a[r] = Date.now();
+      p.tuilesConfig = JSON.stringify(tc);
+    }
+  });
+  cfgRendu();
+}
+
+// ── Écran ───────────────────────────────────────────────────────────
+function cfgOuvrir() {
+  if (!hasRole('manager')) { goTo('screen-home'); return; }
+  cfgEtat(_cfg.etat === 'local' ? 'local' : '');
+  cfgRendu();
+}
+function cfgOnglet(o) { _cfg.onglet = o; _cfg.ouvert = ''; cfgRendu(); var z = document.querySelector('#screen-config .content'); if (z) z.scrollTop = 0; }
+function cfgBasculer(id) { _cfg.ouvert = _cfg.ouvert === id ? '' : id; cfgRendu(); }
+function cfgSwitch(on, action, dis) {
+  return '<label class="cfg-sw" onclick="event.stopPropagation()"><input type="checkbox"' + (on ? ' checked' : '') + (dis ? ' disabled' : '') +
+    ' onchange="' + action + '"><span></span></label>';
+}
+function cfgRendu() {
+  var z = document.getElementById('cfg-zone'); if (!z) return;
+  var onglets = [['modules', '🧩 Modules'], ['tuiles', '🔲 Tuiles'], ['accueil', '🏠 Accueil'], ['textes', '✏️ Textes & identité'], ['acces', '🛡️ Accès']];
+  var h = '<div class="cfg-tabs">' + onglets.map(function(o) {
+    return '<button class="cfg-tab' + (_cfg.onglet === o[0] ? ' on' : '') + '" onclick="cfgOnglet(' + jsq(o[0]) + ')">' + o[1] + '</button>';
+  }).join('') + '</div>';
+  h += ({ modules: cfgRenduModules, tuiles: cfgRenduTuiles, accueil: cfgRenduAccueil, textes: cfgRenduTextes, acces: cfgRenduAcces })[_cfg.onglet]();
+  z.innerHTML = h;
+}
+
+// Un champ de réglage (texte, liste, couleur, oui/non)
+function cfgChamp(d) {
+  var v = P(d.k), bool = d.type === 'bool' || /^(oui|non)$/i.test(String(PARAM_DEFAUTS[d.k] || ''));
+  if (bool) {
+    return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0"><div style="flex:1"><div style="font-size:13.5px;font-weight:600">' + escHtml(d.lbl) + '</div>' +
+      (d.aide ? '<div class="cfg-sous">' + escHtml(String(d.aide).replace(/^oui ou non\.\s*/i, '')) + '</div>' : '') + '</div>' +
+      cfgSwitch(enBool(v, true), 'cfgSetBool(' + jsq(d.k) + ',this.checked)') + '</div>';
+  }
+  var id = 'cfg-f-' + d.k, h = '<div class="form-group" style="margin-bottom:12px"><label class="form-label" for="' + id + '">' + escHtml(d.lbl) + '</label>';
+  if (d.type === 'couleur') {
+    h += '<div style="display:flex;gap:8px;align-items:center"><input type="color" value="' + escHtml(hexVersRgb(v) ? v : '#CC0000') + '" onchange="var f=document.getElementById(\'' + id + '\');f.value=this.value;cfgSetTexte(' + jsq(d.k) + ',f)" style="width:46px;height:40px;border:none;background:none">' +
+      '<input class="form-input" id="' + id + '" value="' + escHtml(v) + '" onchange="cfgSetTexte(' + jsq(d.k) + ',this)" style="flex:1"></div>';
+  } else {
+    h += '<input class="form-input" id="' + id + '" value="' + escHtml(v) + '" placeholder="' + escHtml(cfgDefaut(d.k)) + '" onchange="cfgSetTexte(' + jsq(d.k) + ',this)">';
+  }
+  if (d.aide) h += '<div class="cfg-sous" style="margin-top:4px">' + escHtml(d.aide) + '</div>';
+  return h + '</div>';
+}
+
+function cfgRenduModules() {
+  var off = modulesInactifs(), parK = {};
+  TUILES.forEach(function(t) { parK[t.k] = t; });
+  var h = '<p class="cfg-aide">Activez ou coupez chaque module d’un geste : un module coupé disparaît pour tout le monde (tuiles, menus, accès). Touchez un module pour voir ses réglages. Tout est enregistré automatiquement.</p>' +
+    '<div style="font-size:12.5px;font-weight:600;margin-bottom:8px">' + (MODULES.length - off.filter(function(m) { return MODULES.some(function(x) { return x.k === m; }); }).length) + ' module(s) actif(s) sur ' + MODULES.length + '</div>';
+  h += '<div class="cfg-carte">' + MODULES.map(function(m) {
+    var actif = off.indexOf(m.k) === -1, ouvert = _cfg.ouvert === 'm-' + m.k;
+    var defs = PARAM_DEFS.filter(function(d) { return (CFG_MOD_GROUPES[m.k] || []).indexOf(d.g) > -1; });
+    var tuiles = TUILES.filter(function(t) { return m.acces.indexOf(t.k) > -1; });
+    var sous = actif ? (tuiles.length ? tuiles.length + ' tuile' + (tuiles.length > 1 ? 's' : '') : 'Sans tuile') + (defs.length ? ' · ' + defs.length + ' réglage' + (defs.length > 1 ? 's' : '') : '') : 'Désactivé · invisible pour tous';
+    var x = '<div class="cfg-ligne" onclick="cfgBasculer(' + jsq('m-' + m.k) + ')" style="' + (actif ? '' : 'opacity:0.6') + '">' +
+      '<span class="cfg-ic">' + m.ic + '</span><div class="cfg-corps"><div class="cfg-titre">' + escHtml(m.lbl) + '</div><div class="cfg-sous">' + sous + '</div></div>' +
+      '<span style="color:var(--dark-gray);font-size:12px;margin-right:4px">' + (ouvert ? '▲' : '▼') + '</span>' +
+      cfgSwitch(actif, 'cfgSetModule(' + jsq(m.k) + ',this.checked)') + '</div>';
+    if (ouvert) {
+      x += '<div class="cfg-detail">';
+      if (!actif) x += '<p class="cfg-aide" style="margin-top:10px">Ce module est coupé. Réactivez-le avec l’interrupteur pour le régler.</p>';
+      else {
+        x += '<div style="height:10px"></div>';
+        defs.forEach(function(d) { x += cfgChamp(d); });
+        if (tuiles.length) x += '<div class="cfg-sous" style="margin:4px 0 6px;font-weight:600">Tuiles de ce module</div><div>' + tuiles.map(function(t) {
+          return '<span class="cfg-chip" onclick="_cfg.onglet=\'tuiles\';_cfg.ouvert=' + escHtml(JSON.stringify('t-' + t.k)) + ';cfgRendu()">' + t.ic + ' ' + libelleTuile(t) + ' ›</span>';
+        }).join('') + '</div>';
+        var e = CFG_MOD_ECRANS[m.k];
+        if (e) x += '<button class="btn btn-secondary btn-sm" style="width:auto;margin-top:6px" onclick="' + e[1] + '">' + escHtml(e[0]) + ' ›</button>';
+        if (!defs.length && !tuiles.length && !e) x += '<p class="cfg-aide" style="margin-top:6px">Pas d’autre réglage pour ce module.</p>';
+      }
+      x += '</div>';
+    }
+    return x;
+  }).join('') + '</div>';
+  return h;
+}
+
+function cfgRenduTuiles() {
+  var tc = cfgTuilesCfg(), roles = trRoles();
+  if (!roles.some(function(r) { return r.id === _cfg.role; })) _cfg.role = 'cds';
+  // Aperçu de l'accueil d'un rôle
+  var dispo = trTuilesDuRole(_cfg.role).filter(function(t) { return !(tc[t.k] && tc[t.k].off); }), parK = {};
+  dispo.forEach(function(t) { parK[t.k] = t; });
+  var vues = cfgListeRole(_cfg.role).filter(function(k) { return parK[k]; });
+  var h = '<p class="cfg-aide">Touchez une tuile pour changer son nom, son icône, sa couleur et les rôles qui la voient. L’interrupteur retire la tuile de tous les accueils (pour couper la fonction elle-même : onglet Modules).</p>' +
+    '<div class="cfg-carte" style="padding:12px 14px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><span style="font-size:13px;font-weight:600;flex:1">Aperçu de l’accueil</span>' +
+    '<select class="form-select" style="width:auto;padding:6px 10px;font-size:13px" onchange="_cfg.role=this.value;cfgRendu()">' +
+    roles.map(function(r) { return '<option value="' + eh(r.id) + '"' + (r.id === _cfg.role ? ' selected' : '') + '>' + eh(r.nom) + '</option>'; }).join('') + '</select></div>' +
+    (vues.length ? '<div class="cfg-apercu">' + vues.map(function(k) {
+      var t = parK[k];
+      return '<div class="t" style="background:linear-gradient(135deg,' + t.c[0] + ',' + t.c[1] + ')"><b>' + t.ic + '</b>' + libelleTuile(t) + '</div>';
+    }).join('') + '</div>' : '<div class="cfg-sous">Aucune tuile pour ce rôle.</div>') +
+    '<button class="btn btn-secondary btn-sm" style="width:auto;margin-top:10px" onclick="_tr.role=' + escHtml(JSON.stringify(_cfg.role)) + ';goTo(\'screen-tuiles-roles\')">↕️ Changer l’ordre pour ce rôle ›</button></div>';
+
+  h += '<div class="cfg-carte">' + TUILES.map(function(t) {
+    var c = tc[t.k] || {}, ouvert = _cfg.ouvert === 't-' + t.k, modOff = accesDesactive(t.k), visible = !c.off;
+    var qui = roles.filter(function(r) { return cfgListeRole(r.id).indexOf(t.k) > -1 && trTuilesDuRole(r.id).some(function(x) { return x.k === t.k; }); }).map(function(r) { return r.nom; });
+    var sous = modOff ? 'Module désactivé' : !visible ? 'Masquée pour tout le monde' : (qui.length ? 'Accueil de : ' + escHtml(qui.join(', ')) : 'Sur aucun accueil (disponible dans « Personnaliser »)');
+    var perso = (c.l || c.i || c.c) ? ' · <span style="color:var(--brand)">personnalisée</span>' : '';
+    var x = '<div class="cfg-ligne" onclick="cfgBasculer(' + jsq('t-' + t.k) + ')" style="' + (visible && !modOff ? '' : 'opacity:0.55') + '">' +
+      '<span class="cfg-mini" style="background:linear-gradient(135deg,' + t.c[0] + ',' + t.c[1] + ')">' + t.ic + '</span>' +
+      '<div class="cfg-corps"><div class="cfg-titre">' + libelleTuile(t) + '</div><div class="cfg-sous">' + sous + perso + '</div></div>' +
+      '<span style="color:var(--dark-gray);font-size:12px;margin-right:4px">' + (ouvert ? '▲' : '▼') + '</span>' +
+      cfgSwitch(visible && !modOff, 'cfgTuile(' + jsq(t.k) + ',\'off\',this.checked?\'\':1)', modOff) + '</div>';
+    if (ouvert) {
+      var orig = t._o || t;
+      x += '<div class="cfg-detail"><div style="height:10px"></div>';
+      if (modOff) {
+        var mod = MODULES.filter(function(m) { return m.acces.indexOf(t.k) > -1 && modulesInactifs().indexOf(m.k) > -1; })[0];
+        x += '<p class="cfg-aide">Cette tuile appartient au module « ' + escHtml(mod ? mod.lbl : '') + ' », actuellement coupé.</p>' +
+          (mod ? '<button class="btn btn-primary btn-sm" style="width:auto" onclick="cfgSetModule(' + jsq(mod.k) + ',true)">Réactiver le module</button>' : '');
+      } else {
+        var lblOrig = orig.lib ? P(orig.lib) : String(orig.lbl).replace(/&[^;]+;/g, '');
+        x += '<div class="form-group" style="margin-bottom:12px"><label class="form-label">Nom de la tuile</label>' +
+          '<input class="form-input" value="' + escHtml(c.l || '') + '" placeholder="' + escHtml(lblOrig) + '" maxlength="30" onchange="cfgTuile(' + jsq(t.k) + ',\'l\',this.value.trim())"></div>';
+        x += '<div class="form-group" style="margin-bottom:12px"><label class="form-label">Icône</label>' +
+          '<div style="display:flex;gap:8px;align-items:center"><input class="form-input" value="' + escHtml(c.i || '') + '" placeholder="Emoji" maxlength="4" style="width:90px;font-size:20px;text-align:center" onchange="cfgTuile(' + jsq(t.k) + ',\'i\',this.value.trim())">' +
+          '<span class="cfg-sous">ou choisissez :</span></div><div class="cfg-emojis">' +
+          CFG_EMOJIS.map(function(e) { return '<button onclick="cfgTuile(' + jsq(t.k) + ',\'i\',' + escHtml(JSON.stringify(e)) + ')">' + e + '</button>'; }).join('') + '</div></div>';
+        x += '<div class="form-group" style="margin-bottom:12px"><label class="form-label">Couleur</label><div class="cfg-teintes">' +
+          CFG_TEINTES.map(function(cl) { return '<button aria-label="' + cl + '" style="background:' + cl + (c.c === cl ? ';box-shadow:0 0 0 3px var(--charcoal)' : '') + '" onclick="cfgTuile(' + jsq(t.k) + ',\'c\',\'' + cl + '\')"></button>'; }).join('') +
+          '<input type="color" value="' + escHtml(c.c || t.c[0]) + '" onchange="cfgTuile(' + jsq(t.k) + ',\'c\',this.value)" style="width:36px;height:32px;border:none;background:none" title="Autre couleur"></div></div>';
+        if (t.k !== 'sync') {
+          x += '<div class="form-label" style="margin-bottom:6px">Sur l’accueil de</div><div>' + roles.map(function(r) {
+            var peut = trTuilesDuRole(r.id).some(function(y) { return y.k === t.k; }), on = peut && cfgListeRole(r.id).indexOf(t.k) > -1;
+            return '<span class="cfg-chip' + (on ? ' on' : '') + (peut ? '' : ' off') + '" title="' + (peut ? '' : 'Ce rôle n’a pas l’accès') + '" onclick="cfgRoleTuile(' + jsq(r.id) + ',' + jsq(t.k) + ')">' + (on ? '✓ ' : '') + eh(r.nom) + '</span>';
+          }).join('') + '</div><div class="cfg-sous" style="margin-bottom:10px">Grisé = ce rôle n’a pas l’accès (Accès › Rôles et accès).</div>';
+        }
+        if (c.l || c.i || c.c) x += '<button class="btn btn-secondary btn-sm" style="width:auto" onclick="cfgTuileRetablir(' + jsq(t.k) + ')">↺ Nom, icône et couleur d’origine</button>';
+      }
+      x += '</div>';
+    }
+    return x;
+  }).join('') + '</div>';
+  return h;
+}
+
+function cfgRenduAccueil() {
+  var masques = PL('accueilMasques'), codes = CFG_BLOCS_CODES();
+  var h = '<p class="cfg-aide">Choisissez ce qui s’affiche sur l’accueil de chacun, en plus des tuiles.</p>';
+  h += '<div class="cfg-carte">' + Object.keys(codes).map(function(k) {
+    var b = codes[k], on = masques.indexOf(k) === -1;
+    return '<div class="cfg-ligne" style="cursor:default' + (on ? '' : ';opacity:0.6') + '"><span class="cfg-ic">' + b.ic + '</span><div class="cfg-corps"><div class="cfg-titre">' + escHtml(b.lbl) + '</div><div class="cfg-sous">' + escHtml(b.s) + '</div></div>' +
+      cfgSwitch(on, 'cfgSetBloc(' + jsq(k) + ',this.checked)') + '</div>';
+  }).join('') + '</div>';
+  h += '<div class="section-label" style="margin-top:16px">Tuiles de l’accueil</div><div class="cfg-carte" style="padding:4px 14px">' +
+    cfgChamp(PARAM_DEFS.filter(function(d) { return d.k === 'persoAccueil'; })[0]) + '</div>' +
+    '<div class="cfg-carte"><div class="cfg-ligne" onclick="goTo(\'screen-tuiles-roles\')"><span class="cfg-ic">🏠</span><div class="cfg-corps"><div class="cfg-titre">Accueil par rôle</div>' +
+    '<div class="cfg-sous">Ordre des tuiles, rôle par rôle, et « Imposer » à tous</div></div><span style="color:var(--dark-gray)">›</span></div></div>';
+  return h;
+}
+
+function cfgRenduTextes() {
+  var m = marqueCourante();
+  var h = '<div class="cfg-carte"><div class="cfg-ligne" onclick="ouvrirEditionMarque()">' +
+    '<img src="' + escHtml(m.logo || 'icon-192.png') + '" alt="" style="width:54px;height:54px;object-fit:contain;background:#fff;border-radius:10px;flex-shrink:0">' +
+    '<div class="cfg-corps"><div class="cfg-titre">' + escHtml(m.nom) + '</div><div class="cfg-sous">Logo et couleur principale · toucher pour modifier</div></div>' +
+    '<span style="width:22px;height:22px;border-radius:50%;background:' + escHtml(m.couleur) + ';border:2px solid #fff;box-shadow:0 0 0 1px var(--beige);flex-shrink:0"></span></div></div>';
+  var marque = PARAM_DEFS.filter(function(d) { return d.g === 'Marque' && ['libCDS', 'motSplash', 'mention'].indexOf(d.k) > -1; });
+  h += '<div class="section-label" style="margin-top:14px">Textes de l’application</div><div class="cfg-carte" style="padding:14px 14px 2px">' + marque.map(cfgChamp).join('') + '</div>';
+  var autres = PARAM_DEFS.filter(function(d) { return d.g === 'Migration'; });
+  if (autres.length) h += '<div class="section-label" style="margin-top:14px">Avancé</div><div class="cfg-carte" style="padding:14px 14px 2px">' + autres.map(cfgChamp).join('') + '</div>';
+  h += '<p class="cfg-aide">Les textes propres à un module (offres, promos, PLV…) se règlent dans l’onglet Modules, en touchant le module.</p>';
+  return h;
+}
+
+function cfgRenduAcces() {
+  var l = [
+    ['👤', 'Comptes', 'Créer, modifier, attribuer les rôles', "goTo('screen-manage-accounts')"],
+    ['🛡️', 'Rôles et accès', 'Ce que chaque rôle peut ouvrir, rôles personnalisés', "goTo('screen-manage-roles')"],
+    ['🏠', 'Accueil par rôle', 'Tuiles et ordre, rôle par rôle', "goTo('screen-tuiles-roles')"],
+    ['🗺️', 'Secteurs', '', "goTo('screen-manage-sectors')"],
+    ['🎨', 'Paramétrage & données', 'Imports et exports Excel, référentiels', "goTo('screen-parametrage')"],
+    ['🚀', 'Assistant de démarrage', 'Mise en route d’un nouveau client', 'ouvrirAssistant()']
+  ];
+  return '<p class="cfg-aide">Qui voit quoi, et les listes de l’application.</p><div class="cfg-carte">' + l.map(function(x) {
+    return '<div class="cfg-ligne" onclick="' + x[3] + '"><span class="cfg-ic">' + x[0] + '</span><div class="cfg-corps"><div class="cfg-titre">' + escHtml(x[1]) + '</div>' +
+      (x[2] ? '<div class="cfg-sous">' + escHtml(x[2]) + '</div>' : '') + '</div><span style="color:var(--dark-gray)">›</span></div>';
+  }).join('') + '</div>';
+}
+</script>
+
 </body>
 </html>
