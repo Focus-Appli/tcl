@@ -16934,7 +16934,7 @@ new MutationObserver(function(muts) {
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
 </script>
-<!-- ═══════ VEILLE CONCURRENTIELLE (v19.45 beta) ═══════ -->
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.46 beta) ═══════ -->
 <script>
 (function() {
   // Écran créé ici : rien d'autre à ajouter dans le HTML
@@ -17189,10 +17189,17 @@ function renderVeille() {
       enseignes.map(function(e) { return '<option value="' + eh(e) + '"' + (brouillon.enseigne === e ? ' selected' : '') + '>' + eh(e) + '</option>'; }).join('') + '</select></div>' +
     '<div id="veille-produit-zone"></div>' +
     '<div style="display:flex;gap:8px">' +
-      '<div class="form-group mb-12" style="flex:1"><label class="form-label">Prix de vente (€) *</label>' +
-        '<input class="form-input" id="veille-prix" type="text" inputmode="decimal" placeholder="199,99" value="' + eh(brouillon.prix) + '"></div>' +
+      '<div class="form-group mb-12" style="flex:1"><label class="form-label">Prix fixe (€) *</label>' +
+        '<input class="form-input" id="veille-prix" type="text" inputmode="decimal" placeholder="prix habituel" value="' + eh(brouillon.prix) + '"></div>' +
       (gOn ? '<div class="form-group mb-12" style="flex:1"><label class="form-label">Guelte (€)</label>' +
         '<input class="form-input" id="veille-guelte" type="text" inputmode="decimal" placeholder="si il y en a une" value="' + eh(brouillon.guelte) + '"></div>' : '') +
+    '</div>' +
+    // v19.46 : prix promotionnel facultatif, avec ses dates (facultatives aussi)
+    '<div class="form-group mb-12"><label class="form-label">Prix promo (€) <span style="font-weight:400;color:var(--dark-gray)">· facultatif</span></label>' +
+      '<input class="form-input" id="veille-promo" type="text" inputmode="decimal" placeholder="seulement si le produit est en promo" value="' + eh(brouillon.promo) + '"></div>' +
+    '<div id="veille-promo-dates" style="gap:8px;' + (brouillon.promo ? 'display:flex' : 'display:none') + '">' +
+      '<div class="form-group mb-12" style="flex:1"><label class="form-label">Promo du</label><input class="form-input" id="veille-promo-du" type="date" value="' + eh(brouillon.promoDu) + '"></div>' +
+      '<div class="form-group mb-12" style="flex:1"><label class="form-label">au</label><input class="form-input" id="veille-promo-au" type="date" value="' + eh(brouillon.promoAu) + '"></div>' +
     '</div>' +
     '<div class="form-group mb-12"><label class="form-label">Commentaire</label>' +
       '<input class="form-input" id="veille-commentaire" autocomplete="off" placeholder="Ex. promo jusqu’au 31/12, ODR 30 €…" value="' + eh(brouillon.commentaire) + '"></div>' +
@@ -17206,10 +17213,12 @@ function renderVeille() {
   veilleFormProduit();
   veilleRenderEvol();
   veilleCharger(false);
-  ['veille-prix', 'veille-guelte', 'veille-commentaire'].forEach(function(id) {
+  ['veille-prix', 'veille-guelte', 'veille-promo', 'veille-promo-du', 'veille-promo-au', 'veille-commentaire'].forEach(function(id) {
     var el = document.getElementById(id);
     if (el) el.addEventListener('input', veilleGarderBrouillon);
   });
+  var pr = document.getElementById('veille-promo');
+  if (pr) pr.addEventListener('input', function() { var d = document.getElementById('veille-promo-dates'); if (d) d.style.display = pr.value.trim() ? 'flex' : 'none'; });
 }
 
 // Liste « Produit suivi » + raccourcis « À relever ce mois-ci » (redessinés sans toucher à la saisie)
@@ -17253,16 +17262,32 @@ function veilleFormProduit() {
   if (!document.getElementById('veille-cascade')) z.innerHTML = '<div id="veille-cascade"></div><div id="veille-fiche"></div>';
   veilleCascade();
 }
+// v19.46 : produit déjà relevé dans l'enseigne choisie → son dernier prix fixe est pré-rempli.
+// On ne remplace jamais un prix tapé à la main (seulement un champ vide ou déjà pré-rempli par l'appli).
+function veillePrixAuto(p) {
+  var el = document.getElementById('veille-prix');
+  if (!el) return;
+  var ens = veilleVal('veille-enseigne'), d = p && ens ? veilleDernierChez(p, ens) : null;
+  var v = d && Number(d.prix) > 0 ? String(Math.round(Number(d.prix) * 100) / 100).replace('.', ',') : '';
+  var auto = el.dataset.auto || '';
+  if (el.value.trim() && el.value !== auto) return;
+  el.value = v; el.dataset.auto = v;
+  el.style.background = v ? 'rgba(46,158,91,0.08)' : '';
+  if (!el.dataset.ecoute) { el.dataset.ecoute = '1'; el.addEventListener('input', function() { el.style.background = ''; }); }
+  veilleGarderBrouillon();
+}
 function veilleFiche() {
   var z = document.getElementById('veille-fiche');
   if (!z) return;
   var p = _veille.suivi ? veilleProduits(veilleTous()).filter(function(x) { return x.cle === _veille.suivi; })[0] : null;
+  veillePrixAuto(p);
   if (!p) { z.innerHTML = _veille.nouveau ? '<div style="font-size:12px;color:var(--dark-gray);margin:-4px 0 12px">🆕 Nouveau produit : « ' + eh(_veille.nouveau) + ' » sera créé avec ce relevé.</div>' : ''; return; }
   var ens = veilleVal('veille-enseigne'), d = veilleDernierChez(p, ens), d0 = ens && !d ? veilleDernierChez(p, '') : null;
   z.innerHTML = '<div style="background:var(--light-gray,#f4f4f4);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12px">' +
-    (d ? 'Dernier prix' + (ens ? ' chez ' + eh(ens) : '') + ' : <b>' + veilleEuro(d.prix) + '</b> le ' + veilleDateCourte(d.date) + (!ens && d.enseigne ? ' (' + eh(d.enseigne) + ')' : '') :
+    (d ? 'Dernier prix fixe' + (ens ? ' chez ' + eh(ens) : '') + ' : <b>' + veilleEuro(d.prix) + '</b> le ' + veilleDateCourte(d.date) + (!ens && d.enseigne ? ' (' + eh(d.enseigne) + ')' : '') + (veillePromo(d) !== null ? ' · ' + veillePromoBadge(d) : '') :
       'Pas encore relevé' + (ens ? ' chez ' + eh(ens) : '') + (d0 ? ' · ailleurs : ' + veilleEuro(d0.prix) + ' (' + eh(d0.enseigne || '?') + ', ' + veilleDateCourte(d0.date) + ')' : '')) +
-    (veilleCeMois(p, ens) ? ' · <span style="color:var(--success)">déjà relevé ce mois-ci</span>' : '') + '</div>';
+    (veilleCeMois(p, ens) ? ' · <span style="color:var(--success)">déjà relevé ce mois-ci</span>' : '') +
+    (d && ens ? '<div style="margin-top:3px;color:var(--dark-gray)">Prix fixe pré-rempli : modifiez-le s’il a changé.</div>' : '') + '</div>';
 }
 
 // Partie basse de l'écran (redessinée seule : la saisie en cours n'est jamais effacée)
@@ -17370,7 +17395,7 @@ function veilleGarderBrouillon() {
   var v = function(id) { return ((document.getElementById(id) || {}).value || ''); };
   var cc = _veille.cascade || {};
   veilleLocal(PFX + 'veille_brouillon', { suivi: _veille.suivi || '', nouveau: _veille.nouveau || '', categorie: cc.categorie || '', marque: cc.marque || '', gamme: cc.gamme || '',
-    prix: v('veille-prix'), guelte: v('veille-guelte'), enseigne: v('veille-enseigne'), commentaire: v('veille-commentaire') });
+    prix: v('veille-prix'), guelte: v('veille-guelte'), promo: v('veille-promo'), promoDu: v('veille-promo-du'), promoAu: v('veille-promo-au'), enseigne: v('veille-enseigne'), commentaire: v('veille-commentaire') });
 }
 
 function veilleEnregistrer(btn) {
@@ -17400,20 +17425,25 @@ function veilleEnregistrer(btn) {
   }
   if (prix === null || isNaN(prix) || prix <= 0) { showToast('Indiquez un prix valide (ex. 199,99)'); return; }
   if (isNaN(guelte) || (guelte !== null && guelte < 0)) { showToast('Guelte : indiquez un montant (ex. 15) ou laissez vide'); return; }
+  var promo = veillePromoSaisie(v('veille-promo'), v('veille-promo-du'), v('veille-promo-au'), prix);
+  if (!promo) return;
   var r = {
     id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     date: new Date().toISOString(),
     compteId: currentAccount.id, auteur: currentAccount.name || '', secteur: currentAccount.sector || '',
     produit: produit, marque: marque, categorie: cat, gamme: gamme,
     enseigne: enseigne, magasin: '',
-    prix: prix, guelte: guelte === null ? '' : guelte, commentaire: v('veille-commentaire')
+    prix: prix, guelte: guelte === null ? '' : guelte, commentaire: v('veille-commentaire'),
+    prixPromo: promo.prix, promoDu: promo.du, promoAu: promo.au
   };
   var att = veilleAttente(); att.push(r); veilleLocal(VEILLE_ATTENTE, att);
   // Enseigne et univers / marque / gamme gardés : on enchaîne souvent plusieurs relevés
   veilleLocal(PFX + 'veille_brouillon', { enseigne: enseigne, categorie: cat, marque: marque, gamme: gamme });
   _veille.produit = veilleNorm(r.produit);
   _veille.suivi = ''; _veille.nouveau = ''; _veille.ajout = '';
-  ['veille-prix', 'veille-guelte', 'veille-commentaire'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
+  ['veille-prix', 'veille-guelte', 'veille-promo', 'veille-promo-du', 'veille-promo-au', 'veille-commentaire'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
+  var pd = document.getElementById('veille-promo-dates'); if (pd) pd.style.display = 'none';
+  var px0 = document.getElementById('veille-prix'); if (px0) { px0.dataset.auto = ''; px0.style.background = ''; }
   veilleFormProduit();
   veilleRenderEvol();
   if (!navigator.onLine) { showToast('📵 Relevé gardé sur le téléphone : il partira au retour du réseau'); return; }
@@ -17423,6 +17453,38 @@ function veilleEnregistrer(btn) {
     if (reste) _veille.serveurKo = true;
     veilleRafraichir();
   });
+}
+
+// ── v19.46 : prix promotionnel ─────────────────────────────────────
+// Le prix fixe (r.prix) reste la base du suivi et des évolutions ; la promo s'affiche à côté.
+function veillePromo(r) { var p = veilleNombre(r && r.prixPromo); return p !== null && !isNaN(p) && p > 0 ? p : null; }
+function veilleJourIso(d) { d = String(d || '').slice(0, 10); return /^\d{4}-\d\d-\d\d$/.test(d) ? d : ''; }
+function veilleJourCourt(d) { d = veilleJourIso(d); return d ? d.slice(8, 10) + '/' + d.slice(5, 7) : ''; }
+function veillePromoTxt(r) {
+  var p = veillePromo(r); if (p === null) return '';
+  var du = veilleJourCourt(r.promoDu), au = veilleJourCourt(r.promoAu);
+  return 'promo ' + veilleEuro(p) + (du && au ? ' du ' + du + ' au ' + au : (au ? ' jusqu’au ' + au : (du ? ' dès le ' + du : '')));
+}
+function veillePromoActive(r) {
+  if (veillePromo(r) === null) return false;
+  var t = new Date(), j = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2);
+  var du = veilleJourIso(r.promoDu), au = veilleJourIso(r.promoAu);
+  if (!au && !du) return (Date.now() - new Date(r.date).getTime()) < 31 * 86400000;   // sans dates : on la montre un mois
+  return !(au && au < j) && !(du && du > j);
+}
+function veillePromoBadge(r, court) {
+  var t = court ? (veillePromo(r) === null ? '' : 'promo ' + veilleEuro(veillePromo(r))) : veillePromoTxt(r);
+  return t ? '<span style="color:#C06A00;font-weight:700;white-space:nowrap">🏷️ ' + eh(t) + '</span>' : '';
+}
+// Contrôle de la saisie : renvoie { prix, du, au } (vides si pas de promo) ou null après un message
+function veillePromoSaisie(txt, du, au, prixFixe) {
+  if (!String(txt || '').trim()) return { prix: '', du: '', au: '' };
+  var p = veilleNombre(txt);
+  if (p === null || isNaN(p) || p <= 0) { showToast('Prix promo : indiquez un montant (ex. 179,99) ou laissez vide'); return null; }
+  if (prixFixe && p >= prixFixe) { showToast('Le prix promo doit être inférieur au prix fixe'); return null; }
+  du = veilleJourIso(du); au = veilleJourIso(au);
+  if (du && au && du > au) { showToast('Dates de promo : la fin est avant le début'); return null; }
+  return { prix: p, du: du, au: au };
 }
 
 function veilleSupprimer(id) {
@@ -17492,12 +17554,13 @@ function veilleParJour(releves) {
   var j = {}, ordre = [], gOn = veilleGuelteActive();
   releves.forEach(function(r) {
     var d = String(r.date).slice(0, 10);
-    if (!j[d]) { j[d] = { d: d, p: [], g: [] }; ordre.push(d); }
+    if (!j[d]) { j[d] = { d: d, p: [], g: [], pr: [] }; ordre.push(d); }
     var px = Number(r.prix); if (isFinite(px) && px > 0) j[d].p.push(px);
     if (gOn && r.guelte !== '' && r.guelte !== null && r.guelte !== undefined && isFinite(Number(r.guelte))) j[d].g.push(Number(r.guelte));
+    var pr = veillePromo(r); if (pr !== null) j[d].pr.push(pr);
   });
   var moy = function(t) { return t.length ? Math.round(t.reduce(function(a, b) { return a + b; }, 0) / t.length * 100) / 100 : null; };
-  return ordre.sort().map(function(d) { return { d: d, prix: moy(j[d].p), guelte: moy(j[d].g), n: j[d].p.length }; })
+  return ordre.sort().map(function(d) { return { d: d, prix: moy(j[d].p), guelte: moy(j[d].g), promo: j[d].pr.length ? Math.min.apply(null, j[d].pr) : null, n: j[d].p.length }; })
     .filter(function(x) { return x.prix !== null; });
 }
 // Prix concurrent en hausse = plutôt bon pour nous (vert) ; guelte concurrente en hausse = vigilance (rouge)
@@ -17523,7 +17586,7 @@ function veilleCourbe(jours) {
   if (!jours.length) return '<div class="cc-vide">Pas encore de prix</div>';
   var W = 420, H = 220, pl = 46, pr = 14, pt = 14, pb = 30;
   var vals = [];
-  jours.forEach(function(j) { vals.push(j.prix); if (j.guelte !== null) vals.push(j.guelte); });
+  jours.forEach(function(j) { vals.push(j.prix); if (j.guelte !== null) vals.push(j.guelte); if (j.promo !== null && j.promo !== undefined) vals.push(j.promo); });
   var avecG = jours.some(function(j) { return j.guelte !== null; });
   var mx = Math.max.apply(null, vals), mn = Math.min.apply(null, vals);
   // Avec guelte : échelle depuis 0 ; prix seul : échelle resserrée pour voir les variations
@@ -17554,9 +17617,16 @@ function veilleCourbe(jours) {
     });
     return out;
   };
-  s += ligne('prix', 'var(--brand)') + ligne('guelte', 'var(--success)', true) + '</svg>';
+  var promoPts = jours.filter(function(j) { return j.promo !== null && j.promo !== undefined; });
+  s += ligne('prix', 'var(--brand)') + ligne('guelte', 'var(--success)', true);
+  promoPts.forEach(function(j) {
+    s += '<line x1="' + x(j.d) + '" x2="' + x(j.d) + '" y1="' + y(j.prix) + '" y2="' + y(j.promo) + '" stroke="#E08A00" stroke-width="1.5" stroke-dasharray="3 3"/>' +
+      '<circle cx="' + x(j.d) + '" cy="' + y(j.promo) + '" r="4" fill="#E08A00"><title>' + veilleDateCourte(j.d) + ' : promo ' + veilleEuro(j.promo) + '</title></circle>';
+  });
+  s += '</svg>';
   s += '<div class="cc-legende"><span><i style="background:var(--brand)"></i>Prix de vente</span>' +
-    (jours.some(function(j) { return j.guelte !== null; }) ? '<span><i style="background:var(--success);height:3px"></i>Guelte</span>' : '') + '</div>';
+    (jours.some(function(j) { return j.guelte !== null; }) ? '<span><i style="background:var(--success);height:3px"></i>Guelte</span>' : '') +
+    (promoPts.length ? '<span><i style="background:#E08A00;border-radius:50%"></i>Prix promo</span>' : '') + '</div>';
   return s;
 }
 
@@ -17577,7 +17647,7 @@ function veilleListeReleves(p) {
   return '<div style="margin-top:12px">' + p.releves.slice().reverse().map(function(r) {
     var ou = [r.enseigne, r.magasin].filter(Boolean).join(' · ');
     return '<div style="display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--beige);font-size:13px">' +
-      '<div style="flex:1;min-width:0"><div><b>' + veilleEuro(r.prix) + '</b>' + (veilleGuelteActive() && r.guelte !== '' && r.guelte !== null && r.guelte !== undefined ? ' · guelte ' + veilleEuro(r.guelte) : '') +
+      '<div style="flex:1;min-width:0"><div><b>' + veilleEuro(r.prix) + '</b>' + (veillePromo(r) !== null ? ' · ' + veillePromoBadge(r) : '') + (veilleGuelteActive() && r.guelte !== '' && r.guelte !== null && r.guelte !== undefined ? ' · guelte ' + veilleEuro(r.guelte) : '') +
         (r.attente ? ' <span style="font-size:11px;color:var(--warning)">⏳ en attente d’envoi</span>' : '') + '</div>' +
       '<div style="font-size:11.5px;color:var(--dark-gray)">' + veilleDateCourte(r.date) + (ou ? ' · ' + eh(ou) : '') + (r.auteur ? ' · ' + eh(r.auteur) : '') + '</div>' +
       (r.commentaire ? '<div style="font-size:12px;margin-top:2px">' + eh(r.commentaire) + '</div>' : '') + '</div>' +
@@ -17647,7 +17717,11 @@ function veilleCourbeMulti(series) {
 // Chaque prix est comparé au mois précédent de la même ligne : ▲ vert = hausse chez le concurrent, ▼ rouge = baisse.
 function veilleGrilleMois(lignes, entete, nbMois) {
   var tousMois = [];
-  lignes.forEach(function(l) { l.pm = {}; veilleParMois(l.releves).forEach(function(x) { l.pm[x.m] = x.prix; tousMois.push(x.m); }); });
+  lignes.forEach(function(l) {
+    l.pm = {}; l.pp = {};
+    veilleParMois(l.releves).forEach(function(x) { l.pm[x.m] = x.prix; tousMois.push(x.m); });
+    l.releves.forEach(function(r) { var p = veillePromo(r), m = veilleMois(r.date); if (p !== null && m && (l.pp[m] === undefined || p < l.pp[m])) l.pp[m] = p; });
+  });
   var mois = veilleUniq(tousMois).sort().slice(-(nbMois || 6));
   if (!mois.length) return '<div class="cc-vide">Pas encore de prix</div>';
   var th = 'padding:6px 6px;font-size:10.5px;color:var(--dark-gray);font-weight:700;text-align:right;white-space:nowrap;text-transform:capitalize;border-bottom:1px solid var(--beige)';
@@ -17666,11 +17740,13 @@ function veilleGrilleMois(lignes, entete, nbMois) {
       mois.map(function(m) {
         if (l.pm[m] === undefined) return '<td style="' + td + ';color:var(--dark-gray)">–</td>';
         var a = avant(m), c = a === null || a === l.pm[m] ? '' : (l.pm[m] > a ? 'var(--success)' : 'var(--brand)');
-        return '<td style="' + td + (c ? ';color:' + c : '') + '">' + (c ? (l.pm[m] > a ? '▲' : '▼') + ' ' : '') + '<b>' + veilleEuro(l.pm[m]) + '</b></td>';
+        return '<td style="' + td + (c ? ';color:' + c : '') + '">' + (c ? (l.pm[m] > a ? '▲' : '▼') + ' ' : '') + '<b>' + veilleEuro(l.pm[m]) + '</b>' +
+          (l.pp[m] !== undefined ? '<div style="font-size:10.5px;color:#C06A00;font-weight:700">🏷️ ' + veilleEuro(l.pp[m]) + '</div>' : '') + '</td>';
       }).join('') +
       '<td style="' + td + ';font-size:11px">' + (ev || (connus.length > 1 ? '<span style="color:var(--dark-gray)">stable</span>' : '')) + '</td></tr>';
   });
-  return h + '</tbody></table></div>';
+  var avecPromo = lignes.some(function(l) { return Object.keys(l.pp).length; });
+  return h + '</tbody></table></div>' + (avecPromo ? '<div style="font-size:10.5px;color:var(--dark-gray);margin-top:4px">Prix fixe moyen du mois ; 🏷️ = prix promo le plus bas relevé ce mois-là.</div>' : '');
 }
 
 // Historique de prix par mois (moyenne des relevés du mois)
@@ -17725,7 +17801,8 @@ function veilleTableau(produits, ici) {
       '<div>' + veilleSpark(p.jours) + '</div>' +
       '<div style="text-align:right;min-width:92px"><div style="font-weight:800;font-size:14px;white-space:nowrap">' + (multi ? veilleEuro(p.min) + ' – ' + veilleEuro(p.max) : veilleEuro(p.prix)) + '</div>' +
         '<div style="font-size:11px">' + (veilleEcart(p.prix, p.prixAvant) || '<span style="color:var(--dark-gray)">stable</span>') + (multi && p.ensVar ? ' <span style="color:var(--dark-gray)">chez ' + eh(p.ensVar) + '</span>' : '') + '</div>' +
-        (p.guelte !== null ? '<div style="font-size:11px;color:var(--dark-gray)">guelte ' + veilleEuro(p.guelte) + '</div>' : '') + '</div>' +
+        (p.guelte !== null ? '<div style="font-size:11px;color:var(--dark-gray)">guelte ' + veilleEuro(p.guelte) + '</div>' : '') +
+        (veillePromoActive(p.dernier) ? '<div style="font-size:11px">' + veillePromoBadge(p.dernier, true) + '</div>' : '') + '</div>' +
       '</div>';
   }).join('');
 }
@@ -18138,7 +18215,10 @@ function vmodRendu() {
     champ('vmod-gamme', 'Gamme', r.gamme, 'list="vmod-l-gam" autocomplete="off"') +
     champ('vmod-produit', 'Produit / modèle *', r.produit, 'list="vmod-l-pro" autocomplete="off"') +
     champ('vmod-enseigne', 'Enseigne', r.enseigne, 'list="vmod-l-ens" autocomplete="off"') +
-    champ('vmod-prix', 'Prix (€) *', num(r.prix), 'inputmode="decimal"') +
+    champ('vmod-prix', 'Prix fixe (€) *', num(r.prix), 'inputmode="decimal"') +
+    champ('vmod-promo', 'Prix promo (€) · facultatif', num(r.prixPromo), 'inputmode="decimal" placeholder="vide = pas de promo"') +
+    '<div style="display:flex;gap:8px">' + champ('vmod-promo-du', 'Promo du', veilleJourIso(r.promoDu), 'type="date"').replace('mb-12"', 'mb-12" style="flex:1"') +
+      champ('vmod-promo-au', 'au', veilleJourIso(r.promoAu), 'type="date"').replace('mb-12"', 'mb-12" style="flex:1"') + '</div>' +
     (veilleGuelteActive() ? champ('vmod-guelte', 'Guelte (€)', num(r.guelte), 'inputmode="decimal"') : '') +
     '<div class="form-group mb-12"><label class="form-label">Commentaire</label><textarea class="form-input" id="vmod-commentaire" rows="2">' + eh(r.commentaire || '') + '</textarea></div>' +
     liste('vmod-l-cat', 'categorie') + liste('vmod-l-mar', 'marque') + liste('vmod-l-gam', 'gamme') + liste('vmod-l-pro', 'produit') + liste('vmod-l-ens', 'enseigne') +
@@ -18153,23 +18233,28 @@ function vmodEnregistrer(btn) {
   if (!veilleVal('vmod-produit')) { showToast('⚠️ Indiquez le produit'); return; }
   if (prix === null || isNaN(prix) || prix <= 0) { showToast('⚠️ Prix invalide'); return; }
   if (g !== null && isNaN(g)) { showToast('⚠️ Guelte invalide'); return; }
+  var promo = veillePromoSaisie(veilleVal('vmod-promo'), veilleVal('vmod-promo-du'), veilleVal('vmod-promo-au'), prix);
+  if (!promo) return;
   var jour = veilleVal('vmod-date'), date = r.date;
   if (jour && jour !== String(r.date).slice(0, 10)) { var d = new Date(jour + 'T12:00:00'); if (!isNaN(d)) date = d.toISOString(); }
   var nv = Object.assign({}, r, { date: date, categorie: veilleVal('vmod-categorie'), marque: veilleVal('vmod-marque'), gamme: veilleVal('vmod-gamme'),
-    produit: veilleVal('vmod-produit'), enseigne: veilleVal('vmod-enseigne'), prix: prix, guelte: g === null ? '' : g, commentaire: veilleVal('vmod-commentaire') });
+    produit: veilleVal('vmod-produit'), enseigne: veilleVal('vmod-enseigne'), prix: prix, guelte: g === null ? '' : g, commentaire: veilleVal('vmod-commentaire'),
+    prixPromo: promo.prix, promoDu: promo.du, promoAu: promo.au });
   delete nv.attente;
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Enregistrement…'; }
   var fin = function() { if (btn) { btn.disabled = false; btn.textContent = '💾 Enregistrer la correction'; } };
   apiPostJSON({ action: 'veilleModifier', releve: nv }).then(function(res) {
     fin();
-    if (res && res.status === 'ok' && res.releve) {
+    if (res && res.status === 'ok' && res.releve && res.releve.prixPromo === undefined && nv.prixPromo !== '') {
+      showToast('⚠️ Mettez à jour l’Apps Script (Focus_veille v19.46) pour enregistrer les prix promo');
+    } else if (res && res.status === 'ok' && res.releve) {
       var c = veilleCache();
       c.releves = c.releves.map(function(x) { return x.id === nv.id ? Object.assign({}, x, res.releve) : x; });
       veilleLocal(VEILLE_CLE, c);
       showToast('✅ Relevé corrigé');
       _veille.produit = veilleNorm(res.releve.produit);
       goTo('screen-veille');
-    } else if (res && res.status === 'ok') showToast('⚠️ Mettez à jour l’Apps Script (Focus_veille v19.44) pour corriger les relevés');
+    } else if (res && res.status === 'ok') showToast('⚠️ Mettez à jour l’Apps Script (Focus_veille v19.46) pour corriger les relevés');
     else showToast('⚠️ ' + ((res && res.message) || 'Correction impossible'));
   }).catch(function() { fin(); showToast('📵 Connexion nécessaire pour corriger'); });
 }
@@ -18223,11 +18308,13 @@ function vexpTelechargerSimple() {
   if (typeof XLSX === 'undefined') { showToast('⏳ Module Excel en cours de chargement, réessayez dans un instant'); return; }
   var l = vexpLignes(), g = veilleGuelteActive();
   if (!l.length) return;
-  var avecMag = l.some(function(r) { return r.magasin; });
-  var ent = ['Date', 'Auteur', 'Secteur', 'Univers', 'Marque', 'Gamme', 'Produit / modèle', 'Enseigne'].concat(avecMag ? ['Magasin'] : []).concat(['Prix (€)']).concat(g ? ['Guelte (€)'] : []).concat(['Commentaire']);
+  var avecMag = l.some(function(r) { return r.magasin; }), avecPr = l.some(function(r) { return veillePromo(r) !== null; });
+  var dJ = function(s) { s = veilleJourIso(s); return s ? new Date(s + 'T12:00:00') : ''; };
+  var ent = ['Date', 'Auteur', 'Secteur', 'Univers', 'Marque', 'Gamme', 'Produit / modèle', 'Enseigne'].concat(avecMag ? ['Magasin'] : []).concat(['Prix fixe (€)']).concat(avecPr ? ['Prix promo (€)', 'Promo du', 'Promo au'] : []).concat(g ? ['Guelte (€)'] : []).concat(['Commentaire']);
   var lignes = l.map(function(r) {
     var d = new Date(r.date);
     return [isNaN(d) ? '' : d, r.auteur || '', r.secteur || '', r.categorie || '', r.marque || '', r.gamme || '', r.produit || '', r.enseigne || ''].concat(avecMag ? [r.magasin || ''] : []).concat([Number(r.prix) || 0])
+      .concat(avecPr ? [veillePromo(r) === null ? '' : veillePromo(r), dJ(r.promoDu), dJ(r.promoAu)] : [])
       .concat(g ? [r.guelte === '' || r.guelte === null || r.guelte === undefined ? '' : Number(r.guelte)] : []).concat([r.commentaire || '']);
   });
   var wb = XLSX.utils.book_new();
@@ -18740,14 +18827,16 @@ function vrapClasseur(l) {
     series: [{ nom: 'Relevés', f: A('Activité', rS + 2, 1, rS + 1 + S.secteurs.length, 1), v: S.secteurs.map(function(s) { return s.rel; }) }] });
 
   // Relevés (détail brut)
-  var avecMag = l.some(function(r) { return r.magasin; });
-  var entR = ['Date', 'Contributeur', 'Secteur', 'Univers', 'Marque', 'Gamme', 'Produit / modèle', 'Enseigne'].concat(avecMag ? ['Magasin'] : []).concat(['Prix']).concat(gOn ? ['Guelte'] : []).concat(['Commentaire']);
-  var fr2 = nouvelle('Relevés', entR.map(function(e) { return e === 'Date' ? 16 : (e === 'Commentaire' ? 45 : (e === 'Prix' || e === 'Guelte' ? 11 : 18)); }), 1);
+  var avecMag = l.some(function(r) { return r.magasin; }), avecPr = l.some(function(r) { return veillePromo(r) !== null; });
+  var dJ = function(s) { s = veilleJourIso(s); return s ? new Date(s + 'T12:00:00') : ''; };
+  var entR = ['Date', 'Contributeur', 'Secteur', 'Univers', 'Marque', 'Gamme', 'Produit / modèle', 'Enseigne'].concat(avecMag ? ['Magasin'] : []).concat(['Prix fixe']).concat(avecPr ? ['Prix promo', 'Promo du', 'Promo au'] : []).concat(gOn ? ['Guelte'] : []).concat(['Commentaire']);
+  var stR = { 'Prix fixe': 'eur', 'Prix promo': 'eur', 'Guelte': 'eur', 'Promo du': 'date', 'Promo au': 'date', 'Commentaire': 'txtw' };
+  var fr2 = nouvelle('Relevés', entR.map(function(e) { return e === 'Date' ? 16 : (e === 'Commentaire' ? 45 : (stR[e] ? 11 : 18)); }), 1);
   fr2.ligne(0, 0, entR, 'th'); fr2.hauteurs[0] = 24;
   l.slice().reverse().forEach(function(r, i) {
     var v = [new Date(r.date), r.auteur || '', r.secteur || '', r.categorie || '', r.marque || '', r.gamme || '', r.produit || '', r.enseigne || ''].concat(avecMag ? [r.magasin || ''] : [])
-      .concat([S.px(r)]).concat(gOn ? [veilleNombre(r.guelte)] : []).concat([r.commentaire || '']);
-    fr2.ligne(i + 1, 0, v, v.map(function(x, j) { return j === 0 ? 'dt' : (entR[j] === 'Prix' || entR[j] === 'Guelte' ? 'eur' : (entR[j] === 'Commentaire' ? 'txtw' : 'txt')); }));
+      .concat([S.px(r)]).concat(avecPr ? [veillePromo(r), dJ(r.promoDu), dJ(r.promoAu)] : []).concat(gOn ? [veilleNombre(r.guelte)] : []).concat([r.commentaire || '']);
+    fr2.ligne(i + 1, 0, v, v.map(function(x, j) { return j === 0 ? 'dt' : (stR[entR[j]] && x !== '' && x !== null ? stR[entR[j]] : (entR[j] === 'Commentaire' ? 'txtw' : 'txt')); }));
   });
   fr2.filtre = 'A1:' + VXL.ref(l.length, entR.length - 1);
 
