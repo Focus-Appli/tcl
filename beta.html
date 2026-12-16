@@ -16934,7 +16934,7 @@ new MutationObserver(function(muts) {
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
 </script>
-<!-- ═══════ VEILLE CONCURRENTIELLE (v19.44 beta) ═══════ -->
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.45 beta) ═══════ -->
 <script>
 (function() {
   // Écran créé ici : rien d'autre à ajouter dans le HTML
@@ -17034,7 +17034,7 @@ imgScanner(document.body);
 // Cache des relevés (lecture serveur) + relevés en attente d'envoi (hors ligne)
 var VEILLE_CLE = PFX + 'veille';
 var VEILLE_ATTENTE = PFX + 'veille_attente';
-var _veille = { produit: '', suivi: '', ens: null, fu: '', fm: '', fg: '', enCours: false, serveurKo: false };
+var _veille = { produit: '', suivi: '', vue: '', ens: null, fu: '', fm: '', fg: '', enCours: false, serveurKo: false };
 
 function veilleLocal(cle, val) {
   try {
@@ -17270,23 +17270,63 @@ function veilleRenderEvol() {
   var z = document.getElementById('veille-evol');
   if (!z) return;
   veilleMajSuivi();
-  var tous = veilleTous(), ens = _veille.ens || '';
-  var produits = veilleProduits(tous, veilleFiltreActif() ? veilleFiltreReleve : null), h = '';
+  var tous = veilleTous(), h = '';
   var av = document.getElementById('veille-avert');
   if (av) av.style.display = _veille.serveurKo ? '' : 'none';
-  if (tous.length) {
-    h += '<div class="cc-card" style="margin-top:14px" id="veille-evol-carte"><div class="cc-title">Évolution</div>' + veilleFiltreEns();
+  if (!tous.length) {
+    z.innerHTML = '<div class="cc-card" style="margin-top:14px"><div class="cc-vide">Aucun relevé pour l’instant. Le premier relevé saisi apparaîtra ici, avec son évolution dans le tableau de bord.</div></div>';
+    return;
+  }
+  // v19.45 : deux façons de suivre les prix, jamais en mélangeant les enseignes
+  //  • « Par enseigne » : une enseigne → ses produits, prix mois par mois
+  //  • « Par produit »  : un produit → son prix dans chaque enseigne
+  var vue = _veille.vue || 'ens';
+  if (vue === 'ens' && !_veille.ens) {
+    var n = {};
+    tous.forEach(function(r) { if (r.enseigne && veilleFiltreReleve(r, 'ens')) n[r.enseigne] = (n[r.enseigne] || 0) + 1; });
+    _veille.ens = Object.keys(n).sort(function(a, b) { return n[b] - n[a] || a.localeCompare(b); })[0] || '';
+  }
+  var bouton = function(v, lib) {
+    var on = vue === v;
+    return '<button class="btn btn-sm ' + (on ? 'btn-primary' : 'btn-secondary') + '" style="flex:1;margin:0" onclick="veilleVue(\'' + v + '\')">' + lib + '</button>';
+  };
+  h += '<div style="display:flex;gap:8px;margin:14px 0 10px">' + bouton('ens', '🏬 Par enseigne') + bouton('prod', '📦 Par produit') + '</div>';
+  var ensSauve = _veille.ens;
+  if (vue === 'prod') _veille.ens = '';
+  var produits = veilleProduits(tous, veilleFiltreActif() ? veilleFiltreReleve : null);
+  var filtres = veilleFiltreEns(vue === 'prod');
+  var choix = function() {
+    if (!_veille.produit || !produits.some(function(p) { return p.cle === _veille.produit; })) _veille.produit = produits[0].cle;
+    return '<select class="form-select" id="veille-choix" onchange="_veille.produit=this.value;veilleRenderEvol()" style="margin-bottom:12px">' +
+      produits.map(function(p) { return '<option value="' + eh(p.cle) + '"' + (p.cle === _veille.produit ? ' selected' : '') + '>' + eh(p.nom) + ((p.marque || p.gamme) ? ' (' + eh([p.marque, p.gamme].filter(Boolean).join(' · ')) + ')' : '') +
+        (vue === 'prod' && p.ensL.length > 1 ? ' — ' + p.ensL.length + ' enseignes' : ' — ' + p.releves.length + ' relevé(s)') + '</option>'; }).join('') + '</select>';
+  };
+  var detail = function() { return veilleDetailProduit(produits.filter(function(p) { return p.cle === _veille.produit; })[0]); };
+  if (vue === 'ens') {
+    var ens = _veille.ens;
+    h += '<div class="cc-card"><div class="cc-title">Prix par mois' + (ens ? ' chez ' + eh(ens) : '') + '</div>' + filtres;
     if (produits.length) {
-      if (!_veille.produit || !produits.some(function(p) { return p.cle === _veille.produit; })) _veille.produit = produits[0].cle;
-      h += '<select class="form-select" id="veille-choix" onchange="_veille.produit=this.value;veilleRenderEvol()" style="margin-bottom:12px">' +
-        produits.map(function(p) { return '<option value="' + eh(p.cle) + '"' + (p.cle === _veille.produit ? ' selected' : '') + '>' + eh(p.nom) + ((p.marque || p.gamme) ? ' (' + eh([p.marque, p.gamme].filter(Boolean).join(' · ')) + ')' : '') + ' — ' + p.releves.length + ' relevé(s)</option>'; }).join('') +
-        '</select>' + veilleDetailProduit(produits.filter(function(p) { return p.cle === _veille.produit; })[0]) + '</div>';
-      h += '<div class="cc-card"><div class="cc-title">Tous les produits suivis' + (ens ? ' — ' + eh(ens) : '') + '</div>' + veilleTableau(produits, true) + '</div>';
+      h += '<div class="cc-sub" style="margin:0 0 2px">Chaque prix est comparé au mois précédent dans cette enseigne. Touchez un produit pour voir sa courbe.</div>' +
+        veilleGrilleMois(produits.slice().sort(function(a, b) { return (a.categorie + '|' + a.marque + '|' + a.nom).localeCompare(b.categorie + '|' + b.marque + '|' + b.nom); }).map(function(p) {
+          return { nom: p.nom, releves: p.releves, sous: [p.marque, p.gamme].filter(Boolean).map(eh).join(' · '),
+            clic: '_veille.produit=' + jsq(p.cle).replace(/"/g, '&quot;') + ';veilleRenderEvol();document.getElementById(\'veille-evol-carte\').scrollIntoView({behavior:\'smooth\'})' };
+        }), 'Produit') + '</div>';
+      h += '<div class="cc-card" id="veille-evol-carte"><div class="cc-title">Détail d’un produit' + (ens ? ' chez ' + eh(ens) : '') + '</div>' + choix() + detail() +
+        '<div style="margin-top:10px;text-align:right"><a href="#" onclick="veilleVue(\'prod\');return false" style="font-size:12px;color:var(--brand)">Comparer ce produit entre enseignes →</a></div></div>';
     } else h += '<div class="cc-vide">' + veilleVideFiltre() + '</div></div>';
   } else {
-    h += '<div class="cc-card" style="margin-top:14px"><div class="cc-vide">Aucun relevé pour l’instant. Le premier relevé saisi apparaîtra ici, avec son évolution dans le tableau de bord.</div></div>';
+    h += '<div class="cc-card" id="veille-evol-carte"><div class="cc-title">Évolution par enseigne</div>' + filtres;
+    if (produits.length) {
+      h += choix() + detail() + '</div>';
+      h += '<div class="cc-card"><div class="cc-title">Tous les produits suivis</div>' + veilleTableau(produits, true) + '</div>';
+    } else h += '<div class="cc-vide">' + veilleVideFiltre() + '</div></div>';
   }
+  _veille.ens = ensSauve;
   z.innerHTML = h;
+}
+function veilleVue(v) {
+  _veille.vue = v;
+  veilleRenderEvol();
 }
 
 // Filtres affichés (évolution + tableaux de bord), partagés entre les écrans :
@@ -17304,9 +17344,11 @@ function veilleFiltreChoix(cle, val) {
   _veille[cle] = val;
   if (cle === 'fu') { _veille.fm = ''; _veille.fg = ''; }
   if (cle === 'fm') _veille.fg = '';
+  var ev = document.getElementById('screen-veille');
+  if (cle === 'ens' && !val && ev && ev.classList.contains('active')) _veille.vue = 'prod';
   veilleRafraichir();
 }
-function veilleFiltreEns() {
+function veilleFiltreEns(sansEns) {
   var tous = veilleTous();
   var menu = function(cle, champ, ico, tout) {
     var l = veilleUniq(tous.filter(function(r) { return veilleFiltreReleve(r, cle); }).map(function(r) { return r[champ]; })).sort(function(a, b) { return a.localeCompare(b); });
@@ -17317,7 +17359,7 @@ function veilleFiltreEns() {
       '<option value="">' + ico + ' ' + tout + '</option>' +
       l.map(function(e) { return '<option value="' + eh(e) + '"' + (veilleNorm(e) === veilleNorm(v) ? ' selected' : '') + '>' + ico + ' ' + eh(e) + '</option>'; }).join('') + '</select>';
   };
-  var m = [menu('ens', 'enseigne', '🏬', 'Toutes les enseignes'), menu('fu', 'categorie', '🗂️', 'Tous les univers'),
+  var m = [sansEns ? '' : menu('ens', 'enseigne', '🏬', 'Toutes les enseignes'), menu('fu', 'categorie', '🗂️', 'Tous les univers'),
            menu('fm', 'marque', '🏷️', 'Toutes les marques'), menu('fg', 'gamme', '📚', 'Toutes les gammes')].filter(Boolean);
   var raz = (_veille.fu || _veille.fm || _veille.fg)
     ? '<div style="text-align:right;margin:-4px 0 8px"><a href="#" onclick="_veille.fu=_veille.fm=_veille.fg=\'\';veilleRafraichir();return false" style="font-size:12px;color:var(--brand)">✕ Effacer univers / marque / gamme</a></div>' : '';
@@ -17424,6 +17466,24 @@ function veilleProduits(releves, filtre) {
     p.prixPremier = n ? j[0].prix : null;
     p.guelte = n ? j[n - 1].guelte : null;
     p.guelteAvant = n > 1 ? j[n - 2].guelte : null;
+    // v19.45 : suivi par enseigne. On ne compare jamais deux enseignes entre elles :
+    // la variation affichée est celle de l'enseigne du dernier relevé, par rapport à son relevé précédent.
+    var ge = {};
+    p.releves.forEach(function(r) { var e = r.enseigne || ''; (ge[e] = ge[e] || []).push(r); });
+    p.ensL = Object.keys(ge).map(function(e) {
+      var jj = veilleParJour(ge[e]), m = jj.length;
+      return { nom: e, releves: ge[e], jours: jj, dernier: ge[e][ge[e].length - 1],
+        prix: m ? jj[m - 1].prix : null, prixAvant: m > 1 ? jj[m - 2].prix : null, prixPremier: m ? jj[0].prix : null,
+        guelte: m ? jj[m - 1].guelte : null, guelteAvant: m > 1 ? jj[m - 2].guelte : null };
+    }).filter(function(e) { return e.prix !== null; }).sort(function(a, b) { return a.prix - b.prix || a.nom.localeCompare(b.nom); });
+    var de = p.ensL.filter(function(e) { return e.nom === (p.dernier.enseigne || ''); })[0];
+    if (p.ensL.length > 1 && de) {
+      p.jours = de.jours; p.prix = de.prix; p.prixAvant = de.prixAvant; p.prixPremier = de.prixPremier;
+      p.guelte = de.guelte; p.guelteAvant = de.guelteAvant;
+    }
+    p.ensVar = de ? de.nom : '';
+    p.min = p.ensL.length ? p.ensL[0].prix : p.prix;
+    p.max = p.ensL.length ? p.ensL[p.ensL.length - 1].prix : p.prix;
     return p;
   }).sort(function(a, b) { return String(b.dernier.date).localeCompare(String(a.dernier.date)); });
 }
@@ -17503,6 +17563,7 @@ function veilleCourbe(jours) {
 // ── Blocs d'affichage ───────────────────────────────────────────────
 function veilleDetailProduit(p) {
   if (!p) return '';
+  if (p.ensL && p.ensL.length > 1) return veilleDetailMultiEns(p) + veilleListeReleves(p);
   var h = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
     '<div class="stat-card" style="flex:1;min-width:110px"><div class="stat-value" style="font-size:20px">' + veilleEuro(p.prix) + '</div><div class="stat-label">Dernier prix ' + veilleEcart(p.prix, p.prixAvant) + '</div></div>' +
     (veilleGuelteActive() ? '<div class="stat-card" style="flex:1;min-width:110px"><div class="stat-value" style="font-size:20px">' + veilleEuro(p.guelte) + '</div><div class="stat-label">Dernière guelte ' + veilleEcart(p.guelte, p.guelteAvant, true) + '</div></div>' : '') +
@@ -17510,7 +17571,10 @@ function veilleDetailProduit(p) {
     '</div>';
   h += veilleCourbe(p.jours);
   h += veilleParMoisHtml(p) + veilleParEnseigneHtml(p);
-  h += '<div style="margin-top:12px">' + p.releves.slice().reverse().map(function(r) {
+  return h + veilleListeReleves(p);
+}
+function veilleListeReleves(p) {
+  return '<div style="margin-top:12px">' + p.releves.slice().reverse().map(function(r) {
     var ou = [r.enseigne, r.magasin].filter(Boolean).join(' · ');
     return '<div style="display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--beige);font-size:13px">' +
       '<div style="flex:1;min-width:0"><div><b>' + veilleEuro(r.prix) + '</b>' + (veilleGuelteActive() && r.guelte !== '' && r.guelte !== null && r.guelte !== undefined ? ' · guelte ' + veilleEuro(r.guelte) : '') +
@@ -17521,7 +17585,92 @@ function veilleDetailProduit(p) {
       (veillePeutSupprimer(r) ? '<button class="btn-icon" title="Supprimer" onclick="veilleSupprimer(' + jsq(r.id) + ')" style="font-size:15px">🗑️</button>' : '') +
       '</div>';
   }).join('') + '</div>';
+}
+
+// v19.45 : un produit relevé dans plusieurs enseignes
+var VEILLE_COULEURS = ['#2F6FD6', '#2E9E5B', '#E08A00', '#7A4FC9', '#0F9AA8', '#C2477F', '#6B6B6B', '#8C5A2B'];
+function veilleDetailMultiEns(p) {
+  var l = p.ensL, bas = l[0], haut = l[l.length - 1];
+  var ecart = haut.prix - bas.prix, pct = bas.prix ? Math.round(ecart / bas.prix * 1000) / 10 : 0;
+  var carte = function(v, lib, sous) {
+    return '<div class="stat-card" style="flex:1;min-width:110px"><div class="stat-value" style="font-size:20px">' + v + '</div><div class="stat-label">' + lib +
+      (sous ? '<br><span style="font-size:11px">' + sous + '</span>' : '') + '</div></div>';
+  };
+  var h = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+    carte(veilleEuro(bas.prix), 'Le moins cher', eh(bas.nom || 'Sans enseigne')) +
+    carte(veilleEuro(haut.prix), 'Le plus cher', eh(haut.nom || 'Sans enseigne')) +
+    carte(veilleEuro(ecart), 'Écart entre enseignes', pct ? String(pct).replace('.', ',') + ' %' : '') + '</div>';
+  h += '<div class="cc-sub" style="margin:0 0 4px">Évolution du prix dans chaque enseigne (dernier prix relevé)</div>';
+  h += veilleCourbeMulti(l.map(function(e, i) { return { nom: e.nom || 'Sans enseigne', col: VEILLE_COULEURS[i % VEILLE_COULEURS.length], jours: e.jours }; }));
+  h += '<div style="font-size:12.5px;font-weight:700;margin-top:12px">Prix par mois et par enseigne</div>';
+  h += veilleGrilleMois(l.map(function(e, i) {
+    return { nom: e.nom || 'Sans enseigne', releves: e.releves, puce: VEILLE_COULEURS[i % VEILLE_COULEURS.length],
+      sous: 'dernier relevé ' + veilleDateCourte(e.dernier.date) + (veilleGuelteActive() && e.guelte !== null ? ' · guelte ' + veilleEuro(e.guelte) : '') };
+  }), 'Enseigne');
   return h;
+}
+
+// Une courbe par série (enseigne), sur un même axe des dates
+function veilleCourbeMulti(series) {
+  series = series.filter(function(s) { return s.jours.length; });
+  if (!series.length) return '<div class="cc-vide">Pas encore de prix</div>';
+  var W = 420, H = 220, pl = 46, pr = 14, pt = 14, pb = 30, vals = [], dates = [];
+  series.forEach(function(s) { s.jours.forEach(function(j) { vals.push(j.prix); dates.push(new Date(j.d).getTime()); }); });
+  var mx = Math.max.apply(null, vals), mn = Math.min.apply(null, vals);
+  var marge = Math.max((mx - mn) * 0.25, mx * 0.03, 1); mn = Math.max(0, Math.floor(mn - marge)); mx = Math.ceil(mx + marge);
+  var t0 = Math.min.apply(null, dates), t1 = Math.max.apply(null, dates), dt = (t1 - t0) || 1;
+  var x = function(d) { return t1 === t0 ? (pl + (W - pl - pr) / 2) : pl + (new Date(d).getTime() - t0) / dt * (W - pl - pr); };
+  var y = function(v) { return pt + (H - pt - pb) * (1 - (v - mn) / (mx - mn || 1)); };
+  var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;display:block;font-family:Montserrat,sans-serif">';
+  for (var g = 0; g <= 4; g++) {
+    var v = mn + (mx - mn) * g / 4, yy = y(v);
+    s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--beige)" stroke-width="1"/>' +
+      '<text x="' + (pl - 6) + '" y="' + (yy + 3) + '" font-size="10" fill="var(--dark-gray)" text-anchor="end">' + Math.round(v) + ' €</text>';
+  }
+  var ds = veilleUniq(dates.map(function(t) { return new Date(t).toISOString().slice(0, 10); })).sort();
+  var pas = Math.max(1, Math.ceil(ds.length / 5));
+  ds.forEach(function(d, i) {
+    if (i % pas && i !== ds.length - 1) return;
+    s += '<text x="' + x(d) + '" y="' + (H - pb + 16) + '" font-size="10" fill="var(--dark-gray)" text-anchor="middle">' + veilleDateCourte(d).slice(0, 5) + '</text>';
+  });
+  series.forEach(function(se) {
+    if (se.jours.length > 1) s += '<polyline points="' + se.jours.map(function(j) { return x(j.d) + ',' + y(j.prix); }).join(' ') + '" fill="none" stroke="' + se.col + '" stroke-width="2.5" stroke-linejoin="round"/>';
+    se.jours.forEach(function(j) {
+      s += '<circle cx="' + x(j.d) + '" cy="' + y(j.prix) + '" r="3.5" fill="#fff" stroke="' + se.col + '" stroke-width="2"><title>' + eh(se.nom) + ' · ' + veilleDateCourte(j.d) + ' : ' + veilleEuro(j.prix) + '</title></circle>';
+    });
+  });
+  s += '</svg><div class="cc-legende" style="flex-wrap:wrap">' + series.map(function(se) { return '<span><i style="background:' + se.col + '"></i>' + eh(se.nom) + '</span>'; }).join('') + '</div>';
+  return s;
+}
+
+// Grille « un mois par colonne » : lignes = enseignes (détail produit) ou produits (vue par enseigne).
+// Chaque prix est comparé au mois précédent de la même ligne : ▲ vert = hausse chez le concurrent, ▼ rouge = baisse.
+function veilleGrilleMois(lignes, entete, nbMois) {
+  var tousMois = [];
+  lignes.forEach(function(l) { l.pm = {}; veilleParMois(l.releves).forEach(function(x) { l.pm[x.m] = x.prix; tousMois.push(x.m); }); });
+  var mois = veilleUniq(tousMois).sort().slice(-(nbMois || 6));
+  if (!mois.length) return '<div class="cc-vide">Pas encore de prix</div>';
+  var th = 'padding:6px 6px;font-size:10.5px;color:var(--dark-gray);font-weight:700;text-align:right;white-space:nowrap;text-transform:capitalize;border-bottom:1px solid var(--beige)';
+  var td = 'padding:7px 6px;text-align:right;white-space:nowrap;border-top:1px solid var(--beige);vertical-align:top';
+  var h = '<div style="overflow-x:auto;margin:4px -4px 0;-webkit-overflow-scrolling:touch"><table style="border-collapse:collapse;width:100%;font-size:12.5px">' +
+    '<thead><tr><th style="' + th + ';text-align:left;position:sticky;left:0;background:var(--white)">' + entete + '</th>' +
+    mois.map(function(m) { return '<th style="' + th + '">' + veilleMoisLib(m) + '</th>'; }).join('') + '<th style="' + th + '">Évol.</th></tr></thead><tbody>';
+  lignes.forEach(function(l) {
+    var connus = Object.keys(l.pm).sort();
+    var avant = function(m) { var i = connus.indexOf(m); return i > 0 ? l.pm[connus[i - 1]] : null; };
+    var der = connus[connus.length - 1], ev = connus.length > 1 ? veilleEcart(l.pm[der], l.pm[connus[connus.length - 2]]) : '';
+    h += '<tr' + (l.clic ? ' onclick="' + l.clic + '" style="cursor:pointer"' : '') + '>' +
+      '<td style="' + td + ';text-align:left;white-space:normal;min-width:120px;position:sticky;left:0;background:var(--white)">' +
+        (l.puce ? '<i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + l.puce + ';margin-right:5px"></i>' : '') +
+        '<b>' + eh(l.nom) + '</b>' + (l.sous ? '<div style="font-size:10.5px;color:var(--dark-gray)">' + l.sous + '</div>' : '') + '</td>' +
+      mois.map(function(m) {
+        if (l.pm[m] === undefined) return '<td style="' + td + ';color:var(--dark-gray)">–</td>';
+        var a = avant(m), c = a === null || a === l.pm[m] ? '' : (l.pm[m] > a ? 'var(--success)' : 'var(--brand)');
+        return '<td style="' + td + (c ? ';color:' + c : '') + '">' + (c ? (l.pm[m] > a ? '▲' : '▼') + ' ' : '') + '<b>' + veilleEuro(l.pm[m]) + '</b></td>';
+      }).join('') +
+      '<td style="' + td + ';font-size:11px">' + (ev || (connus.length > 1 ? '<span style="color:var(--dark-gray)">stable</span>' : '')) + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
 }
 
 // Historique de prix par mois (moyenne des relevés du mois)
@@ -17566,14 +17715,16 @@ function veilleParEnseigneHtml(p) {
 function veilleTableau(produits, ici) {
   if (!produits.length) return '<div class="cc-vide">Aucun relevé</div>';
   return produits.map(function(p) {
+    var multi = p.ensL && p.ensL.length > 1;
     var clic = ici ? '_veille.produit=' + jsq(p.cle) + ';veilleRenderEvol();document.getElementById(\'veille-evol-carte\').scrollIntoView({behavior:\'smooth\'})'
                    : 'veilleOuvrir(' + jsq(p.cle) + ')';
     return '<div onclick="' + clic + '" style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--beige);cursor:pointer">' +
       '<div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + eh(p.nom) + '</div>' +
-        '<div style="font-size:11.5px;color:var(--dark-gray)">' + (p.marque ? eh(p.marque) + ' · ' : '') + (p.gamme ? eh(p.gamme) + ' · ' : '') + p.releves.length + ' relevé(s) · ' + veilleDateCourte(p.dernier.date) + '</div></div>' +
+        '<div style="font-size:11.5px;color:var(--dark-gray)">' + (p.marque ? eh(p.marque) + ' · ' : '') + (p.gamme ? eh(p.gamme) + ' · ' : '') + p.releves.length + ' relevé(s)' +
+          (multi ? ' · ' + p.ensL.length + ' enseignes' : '') + ' · ' + veilleDateCourte(p.dernier.date) + '</div></div>' +
       '<div>' + veilleSpark(p.jours) + '</div>' +
-      '<div style="text-align:right;min-width:92px"><div style="font-weight:800;font-size:14px">' + veilleEuro(p.prix) + '</div>' +
-        '<div style="font-size:11px">' + (veilleEcart(p.prix, p.prixAvant) || '<span style="color:var(--dark-gray)">stable</span>') + '</div>' +
+      '<div style="text-align:right;min-width:92px"><div style="font-weight:800;font-size:14px;white-space:nowrap">' + (multi ? veilleEuro(p.min) + ' – ' + veilleEuro(p.max) : veilleEuro(p.prix)) + '</div>' +
+        '<div style="font-size:11px">' + (veilleEcart(p.prix, p.prixAvant) || '<span style="color:var(--dark-gray)">stable</span>') + (multi && p.ensVar ? ' <span style="color:var(--dark-gray)">chez ' + eh(p.ensVar) + '</span>' : '') + '</div>' +
         (p.guelte !== null ? '<div style="font-size:11px;color:var(--dark-gray)">guelte ' + veilleEuro(p.guelte) + '</div>' : '') + '</div>' +
       '</div>';
   }).join('');
@@ -18439,7 +18590,7 @@ function vrapStats(l) {
     var rel = l.filter(function(r) { return veilleMois(r.date) === m; });
     return { m: m, lib: veilleMoisLib(m), rel: rel.length, produits: veilleUniq(rel.map(cle)).length, ens: veilleUniq(rel.map(function(r) { return r.enseigne; })).length, moy: moy(rel.map(px).filter(function(x) { return x !== null; })) };
   });
-  return { l: l, gOn: gOn, produits: produits, paires: paires, marques: marques, univers: univers, enseignes: enseignes, auteurs: auteurs, secteurs: secteurs, mois: mois, parMois: parMois, px: px, moy: moy };
+  return { evol: evol, l: l, gOn: gOn, produits: produits, paires: paires, marques: marques, univers: univers, enseignes: enseignes, auteurs: auteurs, secteurs: secteurs, mois: mois, parMois: parMois, px: px, moy: moy };
 }
 
 function vrapClasseur(l) {
@@ -18516,21 +18667,34 @@ function vrapClasseur(l) {
 
   // Évolution par produit
   var fp = nouvelle('Évolution produits', [14, 16, 16, 22, 9, 10, 12, 12, 12, 12, 12, 11, 12, 12, 12, 10].concat(gOn ? [13] : []), 1);
-  var entP = ['Univers', 'Marque', 'Gamme', 'Produit / modèle', 'Relevés', 'Enseignes', 'Premier relevé', 'Premier prix', 'Dernier relevé', 'Dernier prix', 'Écart', 'Écart %', 'Prix mini', 'Prix maxi', 'Prix moyen', 'Tendance'].concat(gOn ? ['Dernière guelte'] : []);
+  var entP = ['Univers', 'Marque', 'Gamme', 'Produit / modèle', 'Enseigne', 'Relevés', 'Premier relevé', 'Premier prix', 'Dernier relevé', 'Dernier prix', 'Écart', 'Écart %', 'Prix mini', 'Prix maxi', 'Prix moyen', 'Tendance'].concat(gOn ? ['Dernière guelte'] : []);
   fp.ligne(0, 0, entP, 'th'); fp.hauteurs[0] = 30;
-  S.produits.forEach(function(p, i) {
-    var ev = p.ev || {}, v = ev.v;
-    fp.ligne(i + 1, 0, [p.categorie, p.marque, p.gamme, p.nom, p.rel.length, p.nbEns, ev.d1 ? new Date(ev.d1 + 'T12:00:00') : '', ev.p1, ev.d2 ? new Date(ev.d2 + 'T12:00:00') : '', ev.p2,
-      v === null || v === undefined ? null : Math.round((ev.p2 - ev.p1) * 100) / 100, v, p.min, p.max, p.moy, v === null || v === undefined ? '—' : (v > 0.0005 ? '▲ hausse' : (v < -0.0005 ? '▼ baisse' : '= stable'))].concat(gOn ? [p.guelte] : []),
-      ['txt', 'txt', 'txt', 'txt', 'int', 'int', 'date', 'eur', 'date', 'eur', 'varE', 'var', 'eur', 'eur', 'eur', v > 0.0005 ? 'hausse' : (v < -0.0005 ? 'baisse' : 'txt'), 'eur']);
+  // v19.45 : une ligne par produit ET par enseigne (on ne compare pas le prix d'une enseigne à celui d'une autre)
+  var lignesP = [];
+  S.produits.forEach(function(p) {
+    Object.keys(p.ens).sort().forEach(function(e) {
+      var rel = p.ens[e], prix = rel.map(S.px).filter(function(x) { return x !== null; });
+      var dg = rel.filter(function(r) { var g = veilleNombre(r.guelte); return g !== null && isFinite(g); });
+      lignesP.push({ categorie: p.categorie, marque: p.marque, gamme: p.gamme, nom: p.nom, ens: e, rel: rel, ev: S.evol(rel),
+        min: prix.length ? Math.min.apply(null, prix) : null, max: prix.length ? Math.max.apply(null, prix) : null, moy: S.moy(prix),
+        guelte: dg.length ? veilleNombre(dg[dg.length - 1].guelte) : null });
+    });
   });
-  fp.filtre = 'A1:' + VXL.ref(Math.max(1, S.produits.length), entP.length - 1);
+  lignesP.forEach(function(p, i) {
+    var ev = p.ev || {}, v = ev.v;
+    fp.ligne(i + 1, 0, [p.categorie, p.marque, p.gamme, p.nom, p.ens, p.rel.length, ev.d1 ? new Date(ev.d1 + 'T12:00:00') : '', ev.p1, ev.d2 ? new Date(ev.d2 + 'T12:00:00') : '', ev.p2,
+      v === null || v === undefined ? null : Math.round((ev.p2 - ev.p1) * 100) / 100, v, p.min, p.max, p.moy, v === null || v === undefined ? '—' : (v > 0.0005 ? '▲ hausse' : (v < -0.0005 ? '▼ baisse' : '= stable'))].concat(gOn ? [p.guelte] : []),
+      ['txt', 'txt', 'txt', 'txt', 'txt', 'int', 'date', 'eur', 'date', 'eur', 'varE', 'var', 'eur', 'eur', 'eur', v > 0.0005 ? 'hausse' : (v < -0.0005 ? 'baisse' : 'txt'), 'eur']);
+  });
+  fp.filtre = 'A1:' + VXL.ref(Math.max(1, lignesP.length), entP.length - 1);
 
   // Prix par mois : graphique des produits les plus relevés + tableau détaillé produit × enseigne
   var fmo = nouvelle('Prix par mois', [14, 16, 22, 18].concat(S.mois.map(function() { return 11; })), 0);
-  var topP = S.produits.slice().sort(function(a, b) { return b.rel.length - a.rel.length; }).filter(function(p) { return veilleParMois(p.rel.map(function(r) { var c = Object.assign({}, r); c.prix = S.px(r); return c; })).length; }).slice(0, 6);
+  var topP = [];
+  S.produits.forEach(function(p) { Object.keys(p.ens).forEach(function(e) { topP.push({ nom: p.nom + ' — ' + e, categorie: p.categorie, marque: p.marque, gamme: '', rel: p.ens[e] }); }); });
+  topP = topP.sort(function(a, b) { return b.rel.length - a.rel.length; }).filter(function(p) { return veilleParMois(p.rel.map(function(r) { var c = Object.assign({}, r); c.prix = S.px(r); return c; })).length; }).slice(0, 6);
   var pmP = function(rel) { var o = {}; veilleParMois(rel.map(function(r) { var c = Object.assign({}, r); c.prix = S.px(r) || ''; return c; })).forEach(function(m) { o[m.m] = m.prix; }); return o; };
-  fmo.set(0, 0, 'Prix moyen par mois des produits les plus relevés (toutes enseignes)', 'sect'); fmo.hauteurs[0] = 22;
+  fmo.set(0, 0, 'Prix moyen par mois des produits les plus relevés, enseigne par enseigne', 'sect'); fmo.hauteurs[0] = 22;
   fmo.ligne(1, 0, ['Univers', 'Marque', 'Produit / modèle', ''].concat(S.mois.map(veilleMoisLib)), 'th');
   topP.forEach(function(p, i) {
     var o = pmP(p.rel);
@@ -18653,8 +18817,8 @@ function vrapClasseur(l) {
   [['Marques', 'Statistiques par marque (prix moyen, mini, maxi, évolution, baisses et hausses) et répartition par univers'],
    ['Enseignes', 'Statistiques par enseigne et indice de prix (100 = moyenne des enseignes)'],
    ['Comparatif prix', 'Dernier prix de chaque produit dans chaque enseigne, le moins cher en vert'],
-   ['Évolution produits', 'Premier et dernier prix de chaque produit sur la période, écart et tendance'],
-   ['Prix par mois', 'Courbe des produits les plus relevés et prix moyen mensuel par produit et enseigne'],
+   ['Évolution produits', 'Premier et dernier prix de chaque produit dans chaque enseigne, écart et tendance'],
+   ['Prix par mois', 'Courbe des couples produit × enseigne les plus relevés et prix moyen mensuel par produit et enseigne'],
    ['Activité', 'Relevés par mois, par secteur et par contributeur'],
    ['Relevés', 'Liste complète des relevés (filtrable)']].forEach(function(x, i) {
     fr.set(rs + 1 + i, 0, x[0], 'txtb'); fr.set(rs + 1 + i, 1, '', 'txtb'); fr.fusion(rs + 1 + i, 0, rs + 1 + i, 1);
