@@ -16934,7 +16934,7 @@ new MutationObserver(function(muts) {
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
 </script>
-<!-- ═══════ VEILLE CONCURRENTIELLE (v19.46 beta) ═══════ -->
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.47 beta) ═══════ -->
 <script>
 (function() {
   // Écran créé ici : rien d'autre à ajouter dans le HTML
@@ -17359,9 +17359,10 @@ function veilleVue(v) {
 function veilleFiltreActif() { return !!(_veille.ens || _veille.fu || _veille.fm || _veille.fg); }
 function veilleFiltreReleve(r, sauf) {
   if (_veille.ens && sauf !== 'ens' && r.enseigne !== _veille.ens) return false;
-  if (_veille.fu && sauf !== 'fu' && veilleNorm(r.categorie) !== veilleNorm(_veille.fu)) return false;
-  if (_veille.fm && sauf !== 'fm' && sauf !== 'fu' && veilleNorm(r.marque) !== veilleNorm(_veille.fm)) return false;
-  if (_veille.fg && sauf !== 'fg' && sauf !== 'fm' && sauf !== 'fu' && veilleNorm(r.gamme) !== veilleNorm(_veille.fg)) return false;
+  var s = veilleCleSouple;
+  if (_veille.fu && sauf !== 'fu' && s(r.categorie) !== s(_veille.fu)) return false;
+  if (_veille.fm && sauf !== 'fm' && sauf !== 'fu' && s(r.marque) !== s(_veille.fm)) return false;
+  if (_veille.fg && sauf !== 'fg' && sauf !== 'fm' && sauf !== 'fu' && s(r.gamme) !== s(_veille.fg)) return false;
   return true;
 }
 function veilleVideFiltre() { return (_veille.fu || _veille.fm || _veille.fg) ? 'Aucun relevé pour ces filtres' : 'Aucun relevé pour cette enseigne'; }
@@ -17376,13 +17377,13 @@ function veilleFiltreChoix(cle, val) {
 function veilleFiltreEns(sansEns) {
   var tous = veilleTous();
   var menu = function(cle, champ, ico, tout) {
-    var l = veilleUniq(tous.filter(function(r) { return veilleFiltreReleve(r, cle); }).map(function(r) { return r[champ]; })).sort(function(a, b) { return a.localeCompare(b); });
+    var l = veilleUniqSouple(tous.filter(function(r) { return veilleFiltreReleve(r, cle); }).map(function(r) { return r[champ]; })).sort(function(a, b) { return a.localeCompare(b); });
     var v = _veille[cle];
-    if (v && !l.some(function(x) { return veilleNorm(x) === veilleNorm(v); })) l.push(v);
+    if (v && !l.some(function(x) { return veilleCleSouple(x) === veilleCleSouple(v); })) l.push(v);
     if (cle !== 'ens' && l.length < 1) return '';
     return '<select class="form-select" onchange="veilleFiltreChoix(\'' + cle + '\',this.value)" style="margin:0;min-width:0">' +
       '<option value="">' + ico + ' ' + tout + '</option>' +
-      l.map(function(e) { return '<option value="' + eh(e) + '"' + (veilleNorm(e) === veilleNorm(v) ? ' selected' : '') + '>' + ico + ' ' + eh(e) + '</option>'; }).join('') + '</select>';
+      l.map(function(e) { return '<option value="' + eh(e) + '"' + (veilleCleSouple(e) === veilleCleSouple(v) ? ' selected' : '') + '>' + ico + ' ' + eh(e) + '</option>'; }).join('') + '</select>';
   };
   var m = [sansEns ? '' : menu('ens', 'enseigne', '🏬', 'Toutes les enseignes'), menu('fu', 'categorie', '🗂️', 'Tous les univers'),
            menu('fm', 'marque', '🏷️', 'Toutes les marques'), menu('fg', 'gamme', '📚', 'Toutes les gammes')].filter(Boolean);
@@ -17899,6 +17900,9 @@ function veilleRef() {
 function veilleGereRef() { return hasRole('manager') || hasRole('admin'); }
 function veilleRefCat(ref, nom) { return ref.cats.filter(function(c) { return c.nom === nom; })[0] || null; }
 function veilleRefMarque(cat, nom) { return cat ? (cat.marques.filter(function(m) { return m.nom === nom; })[0] || null) : null; }
+// v19.47 : « Smartank » et « Smart Tank », « Deskjet » et « DeskJet »… = un seul choix (la première orthographe, celle du référentiel, gagne)
+function veilleCleSouple(s) { return veilleNorm(s).replace(/[\s\-_.'’]/g, ''); }
+function veilleUniqSouple(l) { var v = {}; return l.filter(function(x) { x = String(x || '').trim(); var k = veilleCleSouple(x); if (!x || v[k]) return false; v[k] = 1; return true; }); }
 function veilleUniq(l) { var v = {}; return l.filter(function(x) { x = String(x || '').trim(); if (!x || v[x.toLowerCase()]) return false; v[x.toLowerCase()] = 1; return true; }); }
 
 // Les 4 menus liés : univers → marque → gamme → produit. Chaque menu propose « ➕ Ajouter… »
@@ -17914,10 +17918,13 @@ function veilleCascade() {
   var mq = veilleRefMarque(cat, cc.marque);
   var gammes = mq ? mq.gammes.slice() : [];
   if (libre) {
-    univers = veilleUniq(univers.concat(tous.map(function(r) { return r.categorie; })).concat([cc.categorie]));
+    univers = veilleUniqSouple(univers.concat(tous.map(function(r) { return r.categorie; })).concat([cc.categorie]));
     if (!cat && !cc.categorie) ref.cats.forEach(function(c) { c.marques.forEach(function(m) { marques.push(m.nom); }); });
-    marques = veilleUniq(marques.concat(tous.filter(function(r) { return !cc.categorie || r.categorie === cc.categorie; }).map(function(r) { return r.marque; })).concat([cc.marque]));
-    gammes = veilleUniq(gammes.concat(tous.filter(function(r) { return n(r.marque) === n(cc.marque); }).map(function(r) { return r.gamme; })).concat([cc.gamme]));
+    marques = veilleUniqSouple(marques.concat(tous.filter(function(r) { return !cc.categorie || n(r.categorie) === n(cc.categorie); }).map(function(r) { return r.marque; })).concat([cc.marque]));
+    // v19.47 : la gamme dépend de l'univers ET de la marque (en SPP, jamais de Smart Tank ni d'ENVY)
+    gammes = veilleUniqSouple(gammes.concat(tous.filter(function(r) {
+      return n(r.marque) === n(cc.marque) && (!cc.categorie || n(r.categorie) === n(cc.categorie));
+    }).map(function(r) { return r.gamme; })).concat([cc.gamme]));
   }
   var M = veilleMasques();
   marques = marques.filter(function(x) { return x === cc.marque || !M.marques[n(x)]; });
@@ -17925,7 +17932,7 @@ function veilleCascade() {
   var tri = function(l) { return l.sort(function(a, b) { return a.localeCompare(b); }); };
   // Produits déjà suivis, filtrés par les choix au-dessus
   var produits = veilleProduits(tous).filter(function(p) {
-    return p.cle === _veille.suivi || (!veilleProduitMasque(p, M) && (!cc.categorie || n(p.categorie) === n(cc.categorie)) && (!cc.marque || n(p.marque) === n(cc.marque)) && (!cc.gamme || n(p.gamme) === n(cc.gamme)));
+    return p.cle === _veille.suivi || (!veilleProduitMasque(p, M) && (!cc.categorie || veilleCleSouple(p.categorie) === veilleCleSouple(cc.categorie)) && (!cc.marque || veilleCleSouple(p.marque) === veilleCleSouple(cc.marque)) && (!cc.gamme || veilleCleSouple(p.gamme) === veilleCleSouple(cc.gamme)));
   }).sort(function(a, b) { return String(a.nom).localeCompare(String(b.nom)); });
   var ens = veilleVal('veille-enseigne');
   var AJ = '__ajout__';
