@@ -1539,7 +1539,7 @@ window.appliquerMarqueSplash(window.marqueInitiale());
       <div style="font-size:14px;font-weight:700;margin-bottom:14px" id="promo-form-title">Nouvelle promo</div>
       <div class="form-group"><label class="form-label">Nom du produit *</label><input class="form-input" id="promo-form-name" placeholder="ex : TS 4150" /></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-        <div class="form-group"><label class="form-label">Date début *</label><input class="form-input" id="promo-form-start" type="date" /></div>
+        <div class="form-group"><label class="form-label">Date début *</label><input class="form-input" id="promo-form-start" type="date" onchange="promoFinAuto(this)" /></div>
         <div class="form-group"><label class="form-label">Date fin *</label><input class="form-input" id="promo-form-end" type="date" /></div>
       </div>
       <div class="form-group"><label class="form-label">Prix (€)</label><input class="form-input" id="promo-form-price" type="number" step="0.01" placeholder="ex : 49.99" /></div>
@@ -11620,6 +11620,15 @@ div.style.cssText = 'position:fixed;z-index:9999;background:var(--white);border-
 // nouvelle au lieu d'ecraser l'originale. Les dates sont conservees telles
 // quelles : c'est tout l'interet quand on saisit une vague de promos qui
 // partagent la meme periode.
+// v19.47 : date de fin proposée à début + 15 jours
+function promoFinAuto(deb) {
+  var fin = document.getElementById('promo-form-end');
+  if (!deb.value) return;
+  var p = deb.value.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + 15);
+  var iso = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  fin.min = deb.value;
+  if (!fin.value || fin.value === fin.dataset.auto || fin.value < deb.value) { fin.value = iso; fin.dataset.auto = iso; }
+}
 function showPromoForm(id, copie) {
   // Populate category select
   var catSel = document.getElementById('promo-form-cat');
