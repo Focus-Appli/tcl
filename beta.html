@@ -16943,7 +16943,7 @@ new MutationObserver(function(muts) {
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 imgScanner(document.body);
 </script>
-<!-- ═══════ VEILLE CONCURRENTIELLE (v19.47 beta) ═══════ -->
+<!-- ═══════ VEILLE CONCURRENTIELLE (v19.48 beta) ═══════ -->
 <script>
 (function() {
   // Écran créé ici : rien d'autre à ajouter dans le HTML
@@ -17058,6 +17058,36 @@ function veilleTous() {
   veilleCache().releves.concat(veilleAttente().map(function(r) { var c = Object.assign({}, r); c.attente = true; return c; }))
     .forEach(function(r) { if (r && r.id && !vus[r.id]) { vus[r.id] = 1; out.push(r); } });
   return out.sort(function(a, b) { return String(a.date).localeCompare(String(b.date)); });
+}
+// v19.48 : un produit = son nom + sa marque + sa gamme. « Gen 2 » Polaroid Go et « Gen 2 » Polaroid Now
+// sont deux produits, avec chacun son prix. Un nom porté par un seul produit garde sa clé d'avant (nom seul).
+var _veilleIdx = { sig: '', idx: {} };
+function veilleIdent(r) { return veilleCleSouple(r.marque) + '/' + veilleCleSouple(r.gamme); }
+function veilleIndexProduits() {
+  var tous = veilleTous(), sig = tous.length + '|' + tous.map(function(r) { return r.id + ':' + r.produit + ':' + r.marque + ':' + r.gamme; }).join(',');
+  if (_veilleIdx.sig === sig) return _veilleIdx.idx;
+  var idx = {};
+  tous.forEach(function(r) {
+    var n = veilleNorm(r.produit);
+    if (!n || !veilleCleSouple(r.marque) || !veilleCleSouple(r.gamme)) return;
+    var l = idx[n] = idx[n] || [], id = veilleIdent(r);
+    if (l.indexOf(id) === -1) l.push(id);
+  });
+  _veilleIdx = { sig: sig, idx: idx };
+  return idx;
+}
+function veilleCleProd(r) {
+  var n = veilleNorm(r && r.produit);
+  if (!n) return '';
+  var l = veilleIndexProduits()[n];
+  if (!l || l.length < 2) return n;
+  var id = veilleIdent(r);
+  if (l.indexOf(id) === -1) {
+    // Relevé sans gamme (ou sans marque) : rattaché au produit de même marque
+    var mq = veilleCleSouple(r.marque);
+    id = l.filter(function(x) { return !mq || x.split('/')[0] === mq; })[0] || l[0];
+  }
+  return n + ' ~ ' + id;
 }
 function veilleNorm(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -17226,6 +17256,8 @@ function renderVeille() {
     var el = document.getElementById(id);
     if (el) el.addEventListener('input', veilleGarderBrouillon);
   });
+  var px1 = document.getElementById('veille-prix');
+  if (px1) { px1.dataset.auto = brouillon.prixAuto || ''; px1.dataset.pour = brouillon.prixPour || brouillon.suivi || ''; }
   var pr = document.getElementById('veille-promo');
   if (pr) pr.addEventListener('input', function() { var d = document.getElementById('veille-promo-dates'); if (d) d.style.display = pr.value.trim() ? 'flex' : 'none'; });
 }
@@ -17278,11 +17310,16 @@ function veillePrixAuto(p) {
   if (!el) return;
   var ens = veilleVal('veille-enseigne'), d = p && ens ? veilleDernierChez(p, ens) : null;
   var v = d && Number(d.prix) > 0 ? String(Math.round(Number(d.prix) * 100) / 100).replace('.', ',') : '';
-  var auto = el.dataset.auto || '';
-  if (el.value.trim() && el.value !== auto) return;
-  el.value = v; el.dataset.auto = v;
+  var auto = el.dataset.auto || '', pour = p ? p.cle : (_veille.nouveau ? 'nouveau:' + veilleNorm(_veille.nouveau) : '');
+  // v19.48 : un prix tapé à la main n'est gardé que pour le produit pour lequel il a été tapé
+  var manuel = el.value.trim() && el.value !== auto;
+  if (manuel && (!el.dataset.pour || el.dataset.pour === pour)) return;
+  el.value = v; el.dataset.auto = v; el.dataset.pour = pour;
   el.style.background = v ? 'rgba(46,158,91,0.08)' : '';
-  if (!el.dataset.ecoute) { el.dataset.ecoute = '1'; el.addEventListener('input', function() { el.style.background = ''; }); }
+  if (!el.dataset.ecoute) { el.dataset.ecoute = '1'; el.addEventListener('input', function() {
+    el.style.background = ''; el.dataset.auto = '';
+    el.dataset.pour = _veille.suivi || (_veille.nouveau ? 'nouveau:' + veilleNorm(_veille.nouveau) : '');
+  }); }
   veilleGarderBrouillon();
 }
 function veilleFiche() {
@@ -17405,7 +17442,7 @@ function veilleGarderBrouillon() {
   var v = function(id) { return ((document.getElementById(id) || {}).value || ''); };
   var cc = _veille.cascade || {};
   veilleLocal(PFX + 'veille_brouillon', { suivi: _veille.suivi || '', nouveau: _veille.nouveau || '', categorie: cc.categorie || '', marque: cc.marque || '', gamme: cc.gamme || '',
-    prix: v('veille-prix'), guelte: v('veille-guelte'), promo: v('veille-promo'), promoDu: v('veille-promo-du'), promoAu: v('veille-promo-au'), enseigne: v('veille-enseigne'), commentaire: v('veille-commentaire') });
+    prix: v('veille-prix'), prixAuto: ((document.getElementById('veille-prix') || {}).dataset || {}).auto || '', prixPour: ((document.getElementById('veille-prix') || {}).dataset || {}).pour || '', guelte: v('veille-guelte'), promo: v('veille-promo'), promoDu: v('veille-promo-du'), promoAu: v('veille-promo-au'), enseigne: v('veille-enseigne'), commentaire: v('veille-commentaire') });
 }
 
 function veilleEnregistrer(btn) {
@@ -17430,7 +17467,7 @@ function veilleEnregistrer(btn) {
       if (mq && gamme && mq.gammes.length && mq.gammes.indexOf(gamme) === -1) { showToast('Choisissez une gamme dans la liste'); return; }
     }
     // Même orthographe que les relevés précédents du même produit
-    var deja = veilleTous().filter(function(r) { return veilleNorm(r.produit) === veilleNorm(produit); })[0];
+    var deja = veilleTous().filter(function(r) { return veilleNorm(r.produit) === veilleNorm(produit) && (!marque || !r.marque || veilleCleSouple(r.marque) === veilleCleSouple(marque)); })[0];
     if (deja) produit = deja.produit;
   }
   if (prix === null || isNaN(prix) || prix <= 0) { showToast('Indiquez un prix valide (ex. 199,99)'); return; }
@@ -17449,11 +17486,11 @@ function veilleEnregistrer(btn) {
   var att = veilleAttente(); att.push(r); veilleLocal(VEILLE_ATTENTE, att);
   // Enseigne et univers / marque / gamme gardés : on enchaîne souvent plusieurs relevés
   veilleLocal(PFX + 'veille_brouillon', { enseigne: enseigne, categorie: cat, marque: marque, gamme: gamme });
-  _veille.produit = veilleNorm(r.produit);
+  _veille.produit = veilleCleProd(r);
   _veille.suivi = ''; _veille.nouveau = ''; _veille.ajout = '';
   ['veille-prix', 'veille-guelte', 'veille-promo', 'veille-promo-du', 'veille-promo-au', 'veille-commentaire'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
   var pd = document.getElementById('veille-promo-dates'); if (pd) pd.style.display = 'none';
-  var px0 = document.getElementById('veille-prix'); if (px0) { px0.dataset.auto = ''; px0.style.background = ''; }
+  var px0 = document.getElementById('veille-prix'); if (px0) { px0.dataset.auto = ''; px0.dataset.pour = ''; px0.style.background = ''; }
   veilleFormProduit();
   veilleRenderEvol();
   if (!navigator.onLine) { showToast('📵 Relevé gardé sur le téléphone : il partira au retour du réseau'); return; }
@@ -17519,7 +17556,7 @@ function veilleProduits(releves, filtre) {
   var g = {};
   releves.forEach(function(r) {
     if (filtre && !filtre(r)) return;
-    var cle = veilleNorm(r.produit);
+    var cle = veilleCleProd(r);
     if (!cle) return;
     var p = g[cle] = g[cle] || { cle: cle, nom: r.produit, marque: '', releves: [] };
     if (r.marque) p.marque = r.marque;
@@ -18002,7 +18039,10 @@ function veilleAjoutOk() {
   var val = String((el && el.value) || '').replace(/\s+/g, ' ').trim();
   if (!val) { showToast('Tapez un nom, ou ✕ pour annuler'); return; }
   if (cle === 'produit') {
-    var deja = veilleProduits(veilleTous()).filter(function(p) { return p.cle === veilleNorm(val); })[0];
+    var ccA = _veille.cascade || {}, S = veilleCleSouple;
+    var deja = veilleProduits(veilleTous()).filter(function(p) {
+      return veilleNorm(p.nom) === veilleNorm(val) && (!ccA.marque || S(p.marque) === S(ccA.marque)) && (!ccA.gamme || !p.gamme || S(p.gamme) === S(ccA.gamme));
+    })[0];
     _veille.ajout = '';
     if (deja) { veilleChoisirSuivi(deja.cle); showToast('Produit déjà suivi : saisissez simplement son prix'); return; }
     _veille.suivi = ''; _veille.nouveau = val;
@@ -18268,7 +18308,7 @@ function vmodEnregistrer(btn) {
       c.releves = c.releves.map(function(x) { return x.id === nv.id ? Object.assign({}, x, res.releve) : x; });
       veilleLocal(VEILLE_CLE, c);
       showToast('✅ Relevé corrigé');
-      _veille.produit = veilleNorm(res.releve.produit);
+      _veille.produit = veilleCleProd(res.releve);
       goTo('screen-veille');
     } else if (res && res.status === 'ok') showToast('⚠️ Mettez à jour l’Apps Script (Focus_veille v19.46) pour corriger les relevés');
     else showToast('⚠️ ' + ((res && res.message) || 'Correction impossible'));
@@ -18353,7 +18393,7 @@ function vexpTelechargerSimple() {
   var mois = veilleUniq(l.map(function(r) { return veilleMois(r.date); })).sort();
   var grp = {}, cles = [];
   l.forEach(function(r) {
-    var k = veilleNorm(r.produit) + '|' + (r.enseigne || '');
+    var k = veilleCleProd(r) + '|' + (r.enseigne || '');
     if (!grp[k]) { grp[k] = { r: r, l: [] }; cles.push(k); }
     grp[k].l.push(r);
   });
@@ -18593,7 +18633,7 @@ function vrapStats(l) {
   var px = function(r) { var p = veilleNombre(r.prix); return (p !== null && isFinite(p) && p > 0) ? p : null; };
   var moy = function(t) { return t.length ? Math.round(t.reduce(function(a, b) { return a + b; }, 0) / t.length * 100) / 100 : null; };
   var jour = function(r) { return String(r.date).slice(0, 10); };
-  var cle = function(r) { return veilleNorm(r.produit); };
+  var cle = function(r) { return veilleCleProd(r); };
   // Produits (méta : dernière valeur connue)
   var prod = {};
   l.forEach(function(r) {
